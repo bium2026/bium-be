@@ -63,7 +63,7 @@ public class IngredientCatalog {
 	// 기본 유통기한(일)
 	private Integer shelfLifeDays;
 
-	// 기본 구매 주기(일)
+	// 기본 구매 주기(일). 비어 있으면 카테고리의 기본 구매 주기를 쓴다(purchaseCycleDaysOrDefault)
 	private Integer purchaseCycleDays;
 
 	@Column(length = 10)
@@ -92,11 +92,22 @@ public class IngredientCatalog {
 	}
 
 	// 내가 추가한 재료를 고친다. 사진은 changeImageKey로 따로 바꾼다
-	public void update(String name, String emoji, IngredientCategory category, Integer shelfLifeDays) {
+	public void update(String name, String emoji, IngredientCategory category, Integer shelfLifeDays,
+		Integer purchaseCycleDays) {
 		this.name = name;
 		this.emoji = emoji;
 		this.category = category;
 		this.shelfLifeDays = shelfLifeDays;
+		this.purchaseCycleDays = purchaseCycleDays;
+	}
+
+	// 냉장고 재료로 복사하거나 장보기 달력을 계산할 때 쓰는 구매 주기(일). 정하지 않았으면 카테고리 기본값이고,
+	// 카테고리도 없으면 null이다
+	public Integer purchaseCycleDaysOrDefault() {
+		if (purchaseCycleDays != null) {
+			return purchaseCycleDays;
+		}
+		return category == null ? null : category.getDefaultPurchaseCycleDays();
 	}
 
 	public void changeImageKey(String imageKey) {
