@@ -101,6 +101,11 @@ public class IngredientCatalog {
 		this.purchaseCycleDays = purchaseCycleDays;
 	}
 
+	// 기본 재료 파일의 구매 주기가 바뀌면 이미 넣어 둔 기본 재료에도 맞춘다(BasicIngredientCatalogSeeder)
+	public void changePurchaseCycleDays(Integer purchaseCycleDays) {
+		this.purchaseCycleDays = purchaseCycleDays;
+	}
+
 	// 냉장고 재료로 복사하거나 장보기 달력을 계산할 때 쓰는 구매 주기(일). 정하지 않았으면 카테고리 기본값이고,
 	// 카테고리도 없으면 null이다
 	public Integer purchaseCycleDaysOrDefault() {
