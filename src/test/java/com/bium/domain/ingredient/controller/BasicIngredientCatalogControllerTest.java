@@ -153,7 +153,22 @@ class BasicIngredientCatalogControllerTest {
 					{"catalogId": %d, "name": "양파", "emoji": "🧅", "storage": "ROOM"}
 					""".formatted(onion.getId())))
 			.andExpect(status().isCreated())
-			.andExpect(jsonPath("$.data.name").value("양파"));
+			.andExpect(jsonPath("$.data.name").value("양파"))
+			// 수량을 보내지 않으면 수량을 세지 않는 재료로 넣는다
+			.andExpect(jsonPath("$.data.quantity").doesNotExist())
+			.andExpect(jsonPath("$.data.unit").doesNotExist());
+	}
+
+	@Test
+	void 수량과_단위를_함께_보내면_수량을_세는_재료로_넣는다() throws Exception {
+		mockMvc.perform(post("/api/fridges/{fridgeId}/items", fridge.getId()).header(auth(), bearer())
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("""
+					{"catalogId": %d, "name": "양파", "emoji": "🧅", "storage": "ROOM", "quantity": 1.5, "unit": "kg"}
+					""".formatted(onion.getId())))
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.data.quantity").value(1.5))
+			.andExpect(jsonPath("$.data.unit").value("kg"));
 	}
 
 	@Test

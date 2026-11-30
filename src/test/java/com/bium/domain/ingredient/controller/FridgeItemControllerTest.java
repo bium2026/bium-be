@@ -87,6 +87,72 @@ class FridgeItemControllerTest {
 	}
 
 	@Test
+	void 수량을_보내지_않으면_수량을_세지_않는_재료로_두고_수량_단위를_null로_준다() throws Exception {
+		// 수량을 받기 전 화면이 보내던 요청 그대로다
+		update(tofu.getId(), memberToken, """
+				{"name": "두부", "emoji": "🧊", "expiresAt": "2026-10-25", "version": 0}
+				""")
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.quantity").doesNotExist())
+			.andExpect(jsonPath("$.data.unit").doesNotExist())
+			// 바꾼 값이 없어 버전이 그대로다
+			.andExpect(jsonPath("$.data.version").value(0));
+
+		FridgeItem updated = reload(tofu);
+		assertThat(updated.getQuantity()).isEqualByComparingTo(BigDecimal.ONE);
+		assertThat(updated.getUnit()).isNull();
+	}
+
+	@Test
+	void 수량과_단위를_고치고_단위를_비우면_개로_본다() throws Exception {
+		update(tofu.getId(), memberToken, """
+				{"name": "두부", "emoji": "🧊", "expiresAt": "2026-10-25", "quantity": 300, "unit": " g ", "version": 0}
+				""")
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.quantity").value(300))
+			.andExpect(jsonPath("$.data.unit").value("g"))
+			.andExpect(jsonPath("$.data.version").value(1));
+
+		update(tofu.getId(), memberToken, """
+				{"name": "두부", "emoji": "🧊", "expiresAt": "2026-10-25", "quantity": 2, "unit": "", "version": 1}
+				""")
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.quantity").value(2))
+			.andExpect(jsonPath("$.data.unit").value("개"));
+	}
+
+	@Test
+	void 수량을_세던_재료에_수량을_비워_보내면_수량을_세지_않는_재료로_바꾼다() throws Exception {
+		update(tofu.getId(), memberToken, """
+				{"name": "두부", "emoji": "🧊", "expiresAt": "2026-10-25", "quantity": 300, "unit": "g", "version": 0}
+				""")
+			.andExpect(status().isOk());
+
+		update(tofu.getId(), memberToken, """
+				{"name": "두부", "emoji": "🧊", "expiresAt": "2026-10-25", "quantity": null, "unit": "g", "version": 1}
+				""")
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.quantity").doesNotExist())
+			.andExpect(jsonPath("$.data.unit").doesNotExist());
+
+		FridgeItem updated = reload(tofu);
+		assertThat(updated.getQuantity()).isEqualByComparingTo(BigDecimal.ONE);
+		assertThat(updated.getUnit()).isNull();
+	}
+
+	@Test
+	void 수량이_0_이하이거나_소수점_셋째_자리까지_있으면_400을_반환한다() throws Exception {
+		update(tofu.getId(), memberToken, """
+				{"name": "두부", "quantity": 0, "version": 0}
+				""")
+			.andExpect(status().isBadRequest());
+		update(tofu.getId(), memberToken, """
+				{"name": "두부", "quantity": 1.234, "version": 0}
+				""")
+			.andExpect(status().isBadRequest());
+	}
+
+	@Test
 	void 유통기한을_비워_보내면_유통기한을_지운다() throws Exception {
 		update(tofu.getId(), memberToken, "{\"name\": \"두부\", \"emoji\": \"🧊\", \"expiresAt\": null, \"version\": 0}")
 			.andExpect(status().isOk())
