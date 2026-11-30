@@ -57,7 +57,7 @@ public class Recipe {
 
 	private String summary;
 
-	// 조리 단계 JSON 배열. Gemini 응답을 검증한 뒤 넣는다
+	// 조리 단계 JSON 배열. AI 응답을 검증한 뒤 넣는다
 	@JdbcTypeCode(SqlTypes.JSON)
 	private List<String> steps;
 

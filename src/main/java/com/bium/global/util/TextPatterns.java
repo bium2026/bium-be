@@ -1,7 +1,7 @@
 package com.bium.global.util;
 
 /**
- * 요청 값을 @Pattern으로 검사할 때 쓰는 정규식이다. 재료·음식 이름은 Gemini 프롬프트에 들어가서 줄바꿈·제어 문자를 막는다.
+ * 요청 값을 @Pattern으로 검사할 때 쓰는 정규식이다. 재료·음식 이름은 Claude API 프롬프트에 들어가서 줄바꿈·제어 문자를 막는다.
  */
 public final class TextPatterns {
 

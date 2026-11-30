@@ -54,12 +54,12 @@ public class RecipeService {
 
 	/**
 	 * 냉장고 재료로 레시피를 추천받아 저장한다.
-	 * Gemini 응답을 기다리는 동안 DB 연결을 잡고 있지 않도록 저장할 때만 트랜잭션을 연다.
+	 * Claude API 응답을 기다리는 동안 DB 연결을 잡고 있지 않도록 저장할 때만 트랜잭션을 연다.
 	 */
 	public RecipeRecommendationResponse recommend(Long userId, Long fridgeId, boolean prioritizeUrgent) {
 		fridgeAccessValidator.validateMember(fridgeId, userId);
 		List<RecommendationIngredient> ingredients = findIngredients(fridgeId);
-		// 쓸 재료가 없는 요청은 Gemini를 부르지 않으므로 호출 수를 쓰기 전에 거절한다
+		// 쓸 재료가 없는 요청은 Claude API를 부르지 않으므로 호출 수를 쓰기 전에 거절한다
 		LocalDate today = LocalDate.now(clock);
 		if (ingredients.stream().noneMatch(ingredient -> ingredient.isUsable(today))) {
 			throw new BusinessException(ErrorCode.NO_USABLE_INGREDIENT);

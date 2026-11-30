@@ -40,10 +40,10 @@ import com.bium.domain.ingredient.entity.StorageType;
 import com.bium.domain.recipe.recommendation.RecommendationRateLimiter;
 import com.bium.domain.recipe.repository.RecipeRepository;
 import com.bium.domain.user.entity.User;
+import com.bium.global.claude.ClaudeClient;
 import com.bium.global.exception.BusinessException;
 import com.bium.global.exception.ErrorCode;
 import com.bium.global.exception.TooManyRequestsException;
-import com.bium.global.gemini.GeminiClient;
 
 import jakarta.persistence.EntityManager;
 import tools.jackson.databind.JsonNode;
@@ -54,7 +54,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Transactional
 class RecipeControllerTest {
 
-	private static final String GEMINI_RESPONSE = """
+	private static final String CLAUDE_RESPONSE = """
 		{"recipes": [
 		  {"name": "두부 계란 볶음밥", "cookTimeMinutes": 12, "difficulty": "EASY", "servings": 1,
 		   "caloriesKcal": 430, "emoji": "🍳", "summary": "두부와 계란으로 만드는 볶음밥",
@@ -84,7 +84,7 @@ class RecipeControllerTest {
 	private Clock clock;
 
 	@MockitoBean
-	private GeminiClient geminiClient;
+	private ClaudeClient claudeClient;
 
 	@MockitoBean
 	private RecommendationRateLimiter rateLimiter;
@@ -113,7 +113,7 @@ class RecipeControllerTest {
 			.setParameter("now", LocalDateTime.now(clock))
 			.setParameter("id", deletedBeef.getId())
 			.executeUpdate();
-		given(geminiClient.generateJson(anyString())).willReturn(GEMINI_RESPONSE);
+		given(claudeClient.generateJson(anyString())).willReturn(CLAUDE_RESPONSE);
 
 		recommend(fridge.getId(), ownerToken, "{\"prioritizeUrgent\": true}")
 			.andExpect(status().isOk())
@@ -129,7 +129,7 @@ class RecipeControllerTest {
 			.andExpect(jsonPath("$.data.recipes[0].nutrition.proteinG").value(24));
 
 		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
-		verify(geminiClient).generateJson(prompt.capture());
+		verify(claudeClient).generateJson(prompt.capture());
 		assertThat(prompt.getValue()).contains("두부", "계란").doesNotContain("우유", "소고기");
 		verify(rateLimiter).check(String.valueOf(owner.getId()));
 		assertThat(recipeRepository.count()).isEqualTo(1);
@@ -139,7 +139,7 @@ class RecipeControllerTest {
 	void 본문_없이도_추천받는다() throws Exception {
 		saveItem(fridge, "두부", today.plusDays(2));
 		saveItem(fridge, "계란", today);
-		given(geminiClient.generateJson(anyString())).willReturn(GEMINI_RESPONSE);
+		given(claudeClient.generateJson(anyString())).willReturn(CLAUDE_RESPONSE);
 
 		mockMvc.perform(post("/api/fridges/{fridgeId}/recipes/recommendations", fridge.getId())
 				.header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
@@ -150,7 +150,7 @@ class RecipeControllerTest {
 	void 저장한_레시피를_상세_조회한다() throws Exception {
 		saveItem(fridge, "두부", today.plusDays(2));
 		saveItem(fridge, "계란", today);
-		given(geminiClient.generateJson(anyString())).willReturn(GEMINI_RESPONSE);
+		given(claudeClient.generateJson(anyString())).willReturn(CLAUDE_RESPONSE);
 		long recipeId = recommendAndGetFirstRecipeId();
 		em.flush();
 		em.clear();
@@ -179,7 +179,7 @@ class RecipeControllerTest {
 		recommend(fridge.getId(), jwtProvider.createAccessToken(stranger.getId()), "{}")
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.error.code").value("FRIDGE_NOT_FOUND"));
-		verify(geminiClient, never()).generateJson(anyString());
+		verify(claudeClient, never()).generateJson(anyString());
 		verify(rateLimiter, never()).check(anyString());
 	}
 
@@ -187,7 +187,7 @@ class RecipeControllerTest {
 	void 다른_냉장고의_레시피는_조회할_수_없다() throws Exception {
 		saveItem(fridge, "두부", today.plusDays(2));
 		saveItem(fridge, "계란", today);
-		given(geminiClient.generateJson(anyString())).willReturn(GEMINI_RESPONSE);
+		given(claudeClient.generateJson(anyString())).willReturn(CLAUDE_RESPONSE);
 		long recipeId = recommendAndGetFirstRecipeId();
 		User stranger = em.merge(new User("stranger", "password", "남"));
 
@@ -214,7 +214,7 @@ class RecipeControllerTest {
 		recommend(fridge.getId(), ownerToken, "{}")
 			.andExpect(status().isUnprocessableContent())
 			.andExpect(jsonPath("$.error.code").value("NO_USABLE_INGREDIENT"));
-		verify(geminiClient, never()).generateJson(anyString());
+		verify(claudeClient, never()).generateJson(anyString());
 		verify(rateLimiter, never()).check(anyString());
 	}
 
@@ -227,13 +227,13 @@ class RecipeControllerTest {
 			.andExpect(status().isTooManyRequests())
 			.andExpect(header().string(HttpHeaders.RETRY_AFTER, "42"))
 			.andExpect(jsonPath("$.error.code").value("TOO_MANY_REQUESTS"));
-		verify(geminiClient, never()).generateJson(anyString());
+		verify(claudeClient, never()).generateJson(anyString());
 	}
 
 	@Test
-	void Gemini_사용_한도를_넘으면_503을_반환하고_저장하지_않는다() throws Exception {
+	void Claude_사용_한도를_넘으면_503을_반환하고_저장하지_않는다() throws Exception {
 		saveItem(fridge, "두부", today.plusDays(2));
-		given(geminiClient.generateJson(anyString())).willThrow(new BusinessException(ErrorCode.AI_QUOTA_EXCEEDED));
+		given(claudeClient.generateJson(anyString())).willThrow(new BusinessException(ErrorCode.AI_QUOTA_EXCEEDED));
 
 		recommend(fridge.getId(), ownerToken, "{}")
 			.andExpect(status().isServiceUnavailable())
@@ -243,12 +243,12 @@ class RecipeControllerTest {
 	}
 
 	@Test
-	void JSON_응답을_받을_수_없으면_Gemini를_호출하지_않는다() throws Exception {
+	void JSON_응답을_받을_수_없으면_Claude를_호출하지_않는다() throws Exception {
 		mockMvc.perform(post("/api/fridges/{fridgeId}/recipes/recommendations", fridge.getId())
 				.header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
 				.accept(MediaType.TEXT_PLAIN))
 			.andExpect(status().isNotAcceptable());
-		verify(geminiClient, never()).generateJson(anyString());
+		verify(claudeClient, never()).generateJson(anyString());
 	}
 
 	private long recommendAndGetFirstRecipeId() throws Exception {

@@ -28,7 +28,7 @@ public class RecipeController {
 
 	private final RecipeService recipeService;
 
-	// JSON을 받을 수 없는 요청은 Gemini를 호출하기 전에 거절한다
+	// JSON을 받을 수 없는 요청은 Claude API를 호출하기 전에 거절한다
 	@PostMapping(value = "/api/fridges/{fridgeId}/recipes/recommendations", produces = MediaType.APPLICATION_JSON_VALUE)
 	public ResponseEntity<ApiResponse<RecipeRecommendationResponse>> recommend(@LoginUserId Long userId,
 		@PathVariable Long fridgeId, @RequestBody(required = false) RecipeRecommendationRequest request) {

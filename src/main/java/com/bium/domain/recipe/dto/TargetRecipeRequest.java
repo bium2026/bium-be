@@ -7,7 +7,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
-// 음식 이름은 Gemini 프롬프트에 들어가서 줄바꿈과 제어 문자를 막는다
+// 음식 이름은 Claude API 프롬프트에 들어가서 줄바꿈과 제어 문자를 막는다
 public record TargetRecipeRequest(
 	@NotBlank(message = "만들고 싶은 음식을 입력해 주세요.")
 	@Size(max = 50, message = "음식 이름은 50자까지 입력할 수 있습니다.")
