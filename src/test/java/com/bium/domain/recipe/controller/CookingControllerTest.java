@@ -150,6 +150,81 @@ class CookingControllerTest {
 	}
 
 	@Test
+	void 쓴_양을_보내지_않으면_수량을_세는_재료도_예전처럼_모두_뺀다() throws Exception {
+		FridgeItem pork = countedItem("돼지고기", "300", "g");
+
+		// 쓴 양을 받기 전 화면이 보내던 요청 그대로다
+		cook(recipe.getId(), memberToken, used(pork, 0)).andExpect(status().isCreated());
+
+		FridgeItem deducted = reload(pork);
+		assertThat(deducted.isDeleted()).isTrue();
+		assertThat(deducted.getQuantity()).isEqualByComparingTo(BigDecimal.ZERO);
+		CookingLogItem logItem = em.createQuery("select i from CookingLogItem i", CookingLogItem.class)
+			.getSingleResult();
+		assertThat(logItem.getDeductedQuantity()).isEqualByComparingTo("300");
+		assertThat(logItem.isDeletedByDeduction()).isTrue();
+	}
+
+	@Test
+	void 쓴_양만큼만_줄이고_되돌리면_줄인_만큼_더한다() throws Exception {
+		FridgeItem pork = countedItem("돼지고기", "300", "g");
+
+		cook(recipe.getId(), memberToken, used(pork, 0, "100.5")).andExpect(status().isCreated());
+
+		FridgeItem deducted = reload(pork);
+		assertThat(deducted.isDeleted()).isFalse();
+		assertThat(deducted.getQuantity()).isEqualByComparingTo("199.5");
+		assertThat(deducted.getUnit()).isEqualTo("g");
+		// 줄인 것도 재료를 고친 것이라 버전이 올라 그사이 불러온 화면의 수정을 막는다
+		assertThat(deducted.getVersion()).isEqualTo(1);
+
+		Long cookingLogId = em.createQuery("select l.id from CookingLog l", Long.class).getSingleResult();
+		undo(cookingLogId, memberToken).andExpect(status().isOk());
+
+		FridgeItem restored = reload(pork);
+		assertThat(restored.isDeleted()).isFalse();
+		assertThat(restored.getQuantity()).isEqualByComparingTo("300");
+	}
+
+	@Test
+	void 남은_수량_이상을_쓰면_모두_빼고_되돌리면_원래_수량으로_살린다() throws Exception {
+		FridgeItem pork = countedItem("돼지고기", "300", "g");
+
+		cook(recipe.getId(), memberToken, used(pork, 0, "500")).andExpect(status().isCreated());
+
+		FridgeItem deducted = reload(pork);
+		assertThat(deducted.isDeleted()).isTrue();
+		assertThat(deducted.getQuantity()).isEqualByComparingTo(BigDecimal.ZERO);
+
+		Long cookingLogId = em.createQuery("select l.id from CookingLog l", Long.class).getSingleResult();
+		undo(cookingLogId, memberToken).andExpect(status().isOk());
+
+		FridgeItem restored = reload(pork);
+		assertThat(restored.isDeleted()).isFalse();
+		assertThat(restored.getQuantity()).isEqualByComparingTo("300");
+	}
+
+	@Test
+	void 수량을_세지_않는_재료는_쓴_양을_보내도_모두_뺀다() throws Exception {
+		FridgeItem tofu = item("두부", null);
+
+		cook(recipe.getId(), memberToken, used(tofu, 0, "0.5")).andExpect(status().isCreated());
+
+		assertThat(reload(tofu).isDeleted()).isTrue();
+	}
+
+	@Test
+	void 쓴_양이_0_이하이면_400을_반환하고_아무것도_빼지_않는다() throws Exception {
+		FridgeItem pork = countedItem("돼지고기", "300", "g");
+
+		cook(recipe.getId(), memberToken, used(pork, 0, "0"))
+			.andExpect(status().isBadRequest());
+
+		assertThat(reload(pork).getQuantity()).isEqualByComparingTo("300");
+		assertThat(countCookingLogs()).isZero();
+	}
+
+	@Test
 	void 같은_재료를_두_번_보내도_한_번만_뺀다() throws Exception {
 		FridgeItem tofu = item("두부", null);
 
@@ -303,6 +378,20 @@ class CookingControllerTest {
 		return item;
 	}
 
+	private FridgeItem countedItem(String name, String quantity, String unit) {
+		FridgeItem item = FridgeItem.builder()
+			.fridge(fridge)
+			.name(name)
+			.quantity(new BigDecimal(quantity))
+			.unit(unit)
+			.storage(StorageType.FRIDGE)
+			.section(SectionType.CENTER)
+			.sortOrder(0)
+			.build();
+		em.persist(item);
+		return item;
+	}
+
 	private FridgeItem reload(FridgeItem item) {
 		em.flush();
 		em.clear();
@@ -311,6 +400,11 @@ class CookingControllerTest {
 
 	private String used(FridgeItem item, int version) {
 		return "{\"fridgeItemId\": " + item.getId() + ", \"version\": " + version + "}";
+	}
+
+	private String used(FridgeItem item, int version, String quantity) {
+		return "{\"fridgeItemId\": " + item.getId() + ", \"version\": " + version + ", \"quantity\": " + quantity
+			+ "}";
 	}
 
 	private ResultActions getCandidates(Long recipeId, String token) throws Exception {
