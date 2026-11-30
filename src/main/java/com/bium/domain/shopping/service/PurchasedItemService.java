@@ -118,7 +118,7 @@ public class PurchasedItemService {
 			.sortOrder(0)
 			.purchasedAt(purchasedItem.getPurchasedAt())
 			.expiresAt(purchasedItem.getExpiresAt())
-			.purchaseCycleDays(catalog == null ? null : catalog.getPurchaseCycleDays())
+			.purchaseCycleDays(catalog == null ? null : catalog.purchaseCycleDaysOrDefault())
 			.createdBy(userRepository.getReferenceById(userId))
 			.build();
 		fridgeItemArranger.place(item, request.storage(), request.section(), request.index());

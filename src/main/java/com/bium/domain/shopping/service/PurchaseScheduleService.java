@@ -32,7 +32,9 @@ public class PurchaseScheduleService {
 	/**
 	 * 구매일이 있는 재료를 도감 이름(없으면 재료 이름)으로 묶어 계산한다.
 	 * 구매일이 둘 이상이면 (마지막 - 처음) / (구매일 수 - 1)을 반올림한 일수가 주기이고(최소 1일),
-	 * 하나뿐이면 가장 최근 재료의 구매 주기를 쓴다. 그것도 없으면 그 재료는 뺀다.
+	 * 하나뿐이면 가장 최근 재료의 구매 주기를 쓴다. 그 재료에 구매 주기가 비어 있으면 이어진 도감 재료의 구매 주기
+	 * (없으면 카테고리 기본값)를 쓴다. 도감에 구매 주기가 생기기 전에 넣은 재료도 달력에 보이게 하려는 것이다.
+	 * 그래도 없으면 그 재료는 뺀다.
 	 */
 	@Transactional(readOnly = true)
 	public PurchaseScheduleResponse getSchedule(Long userId, Long fridgeId) {
@@ -57,13 +59,17 @@ public class PurchaseScheduleService {
 		rows.forEach(row -> dates.add(row.getPurchasedAt()));
 
 		int count = dates.size();
+		Integer itemCycleDays = latest.getPurchaseCycleDays();
+		if (itemCycleDays == null && latest.getCatalog() != null) {
+			itemCycleDays = latest.getCatalog().purchaseCycleDaysOrDefault();
+		}
 		int cycleDays;
 		if (count >= 2) {
 			long days = ChronoUnit.DAYS.between(dates.first(), dates.last());
 			// 정수로 반올림한다(0.5는 올림)
 			cycleDays = (int) Math.max(1, (2 * days + (count - 1)) / (2L * (count - 1)));
-		} else if (latest.getPurchaseCycleDays() != null && latest.getPurchaseCycleDays() > 0) {
-			cycleDays = latest.getPurchaseCycleDays();
+		} else if (itemCycleDays != null && itemCycleDays > 0) {
+			cycleDays = itemCycleDays;
 		} else {
 			return;
 		}

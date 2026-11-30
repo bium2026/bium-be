@@ -84,6 +84,7 @@ public class IngredientCatalogService {
 			.emoji(request.emoji().strip())
 			.category(request.category())
 			.shelfLifeDays(request.shelfLifeDays())
+			.purchaseCycleDays(request.purchaseCycleDays())
 			.build();
 		try {
 			ingredientCatalogRepository.save(catalog);
@@ -94,7 +95,7 @@ public class IngredientCatalogService {
 		return IngredientCatalogResponse.from(catalog, false, IngredientImageLookup.NONE);
 	}
 
-	// 내가 추가한 재료의 이름·아이콘·카테고리·기본 유통기한을 바꾼다. 이 재료로 넣은 냉장고 재료·장본 음식은
+	// 내가 추가한 재료의 이름·아이콘·카테고리·기본 유통기한·구매 주기를 바꾼다. 이 재료로 넣은 냉장고 재료·장본 음식은
 	// 이름과 아이콘을 따로 저장해 두어서 그대로 두고, 도감 재료와의 연결도 그대로 둔다.
 	// 기본 재료는 지울 때처럼 고칠 수 없고 없는 재료와 같은 오류를 준다
 	@Transactional
@@ -110,7 +111,8 @@ public class IngredientCatalogService {
 			|| ingredientCatalogRepository.existsByOwnerIsNullAndName(name))) {
 			throw new BusinessException(ErrorCode.DUPLICATE_CATALOG_NAME);
 		}
-		catalog.update(name, request.emoji().strip(), request.category(), request.shelfLifeDays());
+		catalog.update(name, request.emoji().strip(), request.category(), request.shelfLifeDays(),
+			request.purchaseCycleDays());
 		try {
 			ingredientCatalogRepository.flush();
 		} catch (DataIntegrityViolationException e) {

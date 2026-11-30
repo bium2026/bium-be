@@ -82,7 +82,7 @@ public class FridgeItemService {
 			.sortOrder(nextCenterSortOrder(fridgeId, request.storage()))
 			.purchasedAt(today)
 			.expiresAt(catalog.calculateExpiresAt(today))
-			.purchaseCycleDays(catalog.getPurchaseCycleDays())
+			.purchaseCycleDays(catalog.purchaseCycleDaysOrDefault())
 			.createdBy(userRepository.getReferenceById(userId))
 			.build();
 		fridgeItemRepository.save(item);
