@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 import com.bium.global.exception.TooManyRequestsException;
 
 /**
- * Gemini 사용 한도를 지키기 위해 분당 추천 요청 수를 제한한다.
+ * Claude API 사용 한도(분당 요청·토큰)와 비용을 지키기 위해 분당 추천 요청 수를 제한한다.
  * 클라이언트별 한도와 서버 전체 한도를 함께 본다.
  * 로그인 사용자 id를 클라이언트 기준으로 쓰며, 서버 한 대의 메모리에만 기록한다.
  */

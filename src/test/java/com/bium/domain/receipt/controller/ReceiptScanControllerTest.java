@@ -1,21 +1,31 @@
 package com.bium.domain.receipt.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Random;
+
+import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -33,11 +43,12 @@ import com.bium.domain.fridge.entity.MemberRole;
 import com.bium.domain.ingredient.entity.IngredientCatalog;
 import com.bium.domain.ingredient.entity.IngredientCategory;
 import com.bium.domain.ingredient.entity.StorageType;
+import com.bium.domain.receipt.service.ReceiptScanService;
 import com.bium.domain.recipe.recommendation.RecommendationRateLimiter;
 import com.bium.domain.user.entity.User;
+import com.bium.global.claude.ClaudeClient;
 import com.bium.global.exception.BusinessException;
 import com.bium.global.exception.ErrorCode;
-import com.bium.global.gemini.GeminiClient;
 
 import jakarta.persistence.EntityManager;
 
@@ -59,7 +70,7 @@ class ReceiptScanControllerTest {
 	private JwtProvider jwtProvider;
 
 	@MockitoBean
-	private GeminiClient geminiClient;
+	private ClaudeClient claudeClient;
 
 	@MockitoBean
 	private RecommendationRateLimiter rateLimiter;
@@ -77,7 +88,7 @@ class ReceiptScanControllerTest {
 
 	@Test
 	void 영수증_사진이면_읽은_재료_후보를_돌려준다() throws Exception {
-		givenGeminiAnswers("""
+		givenClaudeAnswers("""
 			{"isReceipt": true, "items": [{"receiptText": "서울우유 1L", "name": "우유", "emoji": "🥛", "storage": "FRIDGE", "shelfLifeDays": 10}]}
 			""");
 
@@ -93,7 +104,7 @@ class ReceiptScanControllerTest {
 			.defaultStorage(StorageType.FRIDGE).shelfLifeDays(5).build());
 		em.persist(IngredientCatalog.builder().name("우유").emoji("🥛").category(IngredientCategory.ETC)
 			.defaultStorage(StorageType.FRIDGE).shelfLifeDays(10).build());
-		givenGeminiAnswers("""
+		givenClaudeAnswers("""
 			{"isReceipt": true, "items": [
 			  {"receiptText": "풀무원 두부", "name": "두부", "emoji": "⬜", "storage": "FRIDGE", "shelfLifeDays": 5},
 			  {"receiptText": "서울우유 1L", "name": "우유", "emoji": "🍼", "storage": "FRIDGE", "shelfLifeDays": 10},
@@ -112,7 +123,7 @@ class ReceiptScanControllerTest {
 
 	@Test
 	void 영수증이_아닌_사진이면_재료를_돌려주지_않고_인식_실패로_알린다() throws Exception {
-		givenGeminiAnswers("""
+		givenClaudeAnswers("""
 			{"isReceipt": false, "items": [{"receiptText": "사과", "name": "사과", "emoji": "🍎", "storage": "FRIDGE", "shelfLifeDays": 14}]}
 			""");
 
@@ -124,7 +135,7 @@ class ReceiptScanControllerTest {
 
 	@Test
 	void AI_사용_한도를_넘으면_영수증에도_맞는_문구로_503을_반환한다() throws Exception {
-		given(geminiClient.generateJson(anyString(), any(byte[].class), anyString(), anyDouble()))
+		given(claudeClient.generateJson(anyString(), any(byte[].class), anyString()))
 			.willThrow(new BusinessException(ErrorCode.AI_QUOTA_EXCEEDED));
 
 		scan()
@@ -134,43 +145,85 @@ class ReceiptScanControllerTest {
 	}
 
 	@Test
-	void 형식을_사진으로_적어도_파일_내용이_사진이_아니면_Gemini를_부르지_않고_400을_반환한다() throws Exception {
+	void 형식을_사진으로_적어도_파일_내용이_사진이_아니면_Claude를_부르지_않고_400을_반환한다() throws Exception {
 		MockMultipartFile notImage = new MockMultipartFile("image", "photo.jpg", "image/jpeg",
 			"<html>not an image</html>".getBytes(StandardCharsets.UTF_8));
-		// HEIC와 같은 상자 구조지만 받지 않는 AVIF 사진
-		MockMultipartFile avif = new MockMultipartFile("image", "photo.heic", "image/heic", ftyp("avif", "avifmif1"));
+		// 형식과 내용이 모두 HEIC여도 Claude API가 받지 않아서 거절한다
+		MockMultipartFile heic = new MockMultipartFile("image", "photo.heic", "image/heic", ftyp("heic", "mif1heic"));
+		MockMultipartFile heicAsJpeg = new MockMultipartFile("image", "photo.jpg", "image/jpeg", ftyp("heic", "mif1heic"));
 
-		for (MockMultipartFile file : new MockMultipartFile[] {notImage, avif}) {
+		for (MockMultipartFile file : new MockMultipartFile[] {notImage, heic, heicAsJpeg}) {
 			scan(file)
 				.andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.error.code").value("INVALID_RECEIPT_IMAGE"))
-				.andExpect(jsonPath("$.error.message").value("JPG, PNG, WEBP, HEIC 사진을 올려 주세요."));
+				.andExpect(jsonPath("$.error.message").value("JPG, PNG, WEBP 사진을 올려 주세요."));
 		}
-		verify(geminiClient, never()).generateJson(anyString(), any(byte[].class), anyString(), anyDouble());
+		verify(claudeClient, never()).generateJson(anyString(), any(byte[].class), anyString());
 		verify(rateLimiter, never()).check(anyString());
 	}
 
 	@Test
-	void 받는_다섯_형식의_사진은_파일_내용으로_거절하지_않는다() throws Exception {
-		givenGeminiAnswers("""
+	void 받는_세_형식의_사진은_파일_내용으로_알아낸_형식으로_보낸다() throws Exception {
+		givenClaudeAnswers("""
 			{"isReceipt": true, "items": [{"receiptText": "서울우유 1L", "name": "우유", "emoji": "🥛", "storage": "FRIDGE", "shelfLifeDays": 10}]}
 			""");
 		byte[] png = {(byte)0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0, 0, 0, 0x0D};
 		byte[] webp = "RIFF\0\0\0\0WEBPVP8 ".getBytes(StandardCharsets.US_ASCII);
 		Map<String, MockMultipartFile> files = Map.of(
-			"jpeg", IMAGE,
-			"png", new MockMultipartFile("image", "photo.png", "image/png", png),
-			"webp", new MockMultipartFile("image", "photo.webp", "image/webp", webp),
-			"heic", new MockMultipartFile("image", "photo.heic", "image/heic", ftyp("heic", "mif1heic")),
-			"heif", new MockMultipartFile("image", "photo.heif", "image/heif", ftyp("mif1", "mif1")),
-			// 대표 브랜드가 달라도 호환 브랜드에 HEIC가 있으면 받는다
-			"heic-compatible", new MockMultipartFile("image", "photo.heic", "image/heic", ftyp("iso8", "mif1heic")));
+			"image/jpeg", IMAGE,
+			"image/png", new MockMultipartFile("image", "photo.png", "image/png", png),
+			"image/webp", new MockMultipartFile("image", "photo.webp", "image/webp", webp),
+			// 형식을 잘못 적어도 Claude API에는 실제 형식으로 알려야 거절당하지 않는다
+			"image/jpeg ", new MockMultipartFile("image", "photo.png", "image/png", JPEG_BYTES));
 
 		for (Map.Entry<String, MockMultipartFile> file : files.entrySet()) {
 			scan(file.getValue())
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.data.items[0].name").value("우유"));
+			verify(claudeClient).generateJson(anyString(), eq(file.getValue().getBytes()), eq(file.getKey().strip()));
+			clearInvocations(claudeClient);
 		}
+	}
+
+	@Test
+	void Claude_API_한도보다_큰_PNG는_긴_변을_줄인_JPG로_보낸다() throws Exception {
+		givenClaudeAnswers("{\"isReceipt\": true, \"items\": []}");
+		// 잡음 사진은 거의 압축되지 않아 PNG가 한도(3.75MB)보다 크다
+		byte[] largePng = noisePng(3000, 1000);
+		assertThat(largePng.length).isGreaterThan(ReceiptScanService.MAX_CLAUDE_IMAGE_BYTES);
+
+		scan(new MockMultipartFile("image", "photo.png", "image/png", largePng));
+
+		ArgumentCaptor<byte[]> sent = ArgumentCaptor.forClass(byte[].class);
+		verify(claudeClient).generateJson(anyString(), sent.capture(), eq("image/jpeg"));
+		assertThat(sent.getValue().length).isLessThanOrEqualTo(ReceiptScanService.MAX_CLAUDE_IMAGE_BYTES);
+		BufferedImage shrunk = ImageIO.read(new ByteArrayInputStream(sent.getValue()));
+		assertThat(Math.max(shrunk.getWidth(), shrunk.getHeight())).isLessThanOrEqualTo(ReceiptScanService.MAX_CLAUDE_IMAGE_SIDE);
+	}
+
+	@Test
+	void Claude_API_한도보다_큰_WEBP는_줄일_수_없어_413을_반환한다() throws Exception {
+		byte[] largeWebp = new byte[ReceiptScanService.MAX_CLAUDE_IMAGE_BYTES + 1];
+		byte[] header = "RIFF\0\0\0\0WEBPVP8 ".getBytes(StandardCharsets.US_ASCII);
+		System.arraycopy(header, 0, largeWebp, 0, header.length);
+
+		scan(new MockMultipartFile("image", "photo.webp", "image/webp", largeWebp))
+			.andExpect(status().isContentTooLarge())
+			.andExpect(jsonPath("$.error.code").value("RECEIPT_IMAGE_TOO_LARGE"));
+		verify(claudeClient, never()).generateJson(anyString(), any(byte[].class), anyString());
+	}
+
+	private static byte[] noisePng(int width, int height) throws IOException {
+		BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+		Random random = new Random(1);
+		for (int y = 0; y < height; y++) {
+			for (int x = 0; x < width; x++) {
+				image.setRGB(x, y, random.nextInt(0x1000000));
+			}
+		}
+		ByteArrayOutputStream output = new ByteArrayOutputStream();
+		ImageIO.write(image, "png", output);
+		return output.toByteArray();
 	}
 
 	// ISO 미디어 파일의 첫 상자(ftyp): 크기, "ftyp", 대표 브랜드, 버전, 호환 브랜드 순이다
@@ -183,8 +236,8 @@ class ReceiptScanControllerTest {
 		return box;
 	}
 
-	private void givenGeminiAnswers(String json) {
-		given(geminiClient.generateJson(anyString(), any(byte[].class), anyString(), anyDouble())).willReturn(json);
+	private void givenClaudeAnswers(String json) {
+		given(claudeClient.generateJson(anyString(), any(byte[].class), anyString())).willReturn(json);
 	}
 
 	private ResultActions scan() throws Exception {

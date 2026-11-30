@@ -52,13 +52,22 @@ jwt:
   # 액세스 토큰이 만료되면 다시 로그인하지 않고 새 토큰을 받는 리프레시 토큰의 유효 기간. 갱신할 때마다 새로 받는다
   refresh-token-validity: 14d
 
-gemini:
-  api-key: ${GEMINI_API_KEY:}
-  model: ${GEMINI_MODEL:gemini-2.5-flash-lite}
-  base-url: https://generativelanguage.googleapis.com
-  temperature: 0.55
+claude:
+  # Anthropic에 바로 보내면 Claude Console에서 받은 키, MonoRouter를 거치면 MonoRouter의 Anthropic API 키를 넣는다
+  api-key: ${ANTHROPIC_API_KEY:}
+  model: ${CLAUDE_MODEL:claude-opus-5-5}
+  # 레시피·영수증은 짧은 JSON을 만드는 일이고 화면이 응답을 기다리므로 low로 둔다. Opus 5.5는 생각을 끌 수 없고 기본값이 medium이라 직접 정한다
+  effort: ${CLAUDE_EFFORT:low}
+  # 생각(thinking)에 쓰는 토큰도 포함한다. 레시피 JSON은 몇천 토큰이면 충분하다
+  max-tokens: 16000
+  # MonoRouter를 거칠 때: https://monogpt.kr/api/monorouter/v1/anthropic (SDK가 뒤에 /v1/messages를 붙인다)
+  base-url: ${CLAUDE_BASE_URL:https://api.anthropic.com}
   connect-timeout: 5s
-  read-timeout: 30s
+  # Opus는 답을 끝까지 만들어 한 번에 보내서 수십 초 걸릴 수 있다. 다시 시도까지 하면 화면이 너무 오래 기다리므로 한 번만 다시 시도한다
+  read-timeout: 60s
+  max-retries: 1
+  # 안전 분류기가 거절하면 다른 모델로 다시 시도하는 베타 기능. 베타를 넘기지 못하는 게이트웨이를 쓰면 false로 둔다
+  refusal-fallback: ${CLAUDE_REFUSAL_FALLBACK:true}
 
 kamis:
   cert-key: ${KAMIS_CERT_KEY:}
@@ -87,7 +96,7 @@ recipe:
   recommendation:
     # 사용자당 분당 추천 요청 수
     rate-limit-per-minute: ${RECIPE_RECOMMENDATION_RATE_LIMIT:5}
-    # 서버 전체 분당 추천 요청 수. Gemini 분당 한도보다 낮게 둔다
+    # 서버 전체 분당 추천 요청 수. 영수증 읽기도 함께 센다. Claude API 분당 한도와 비용을 보고 정한다
     global-rate-limit-per-minute: ${RECIPE_RECOMMENDATION_GLOBAL_RATE_LIMIT:15}
 
 ingredient-catalog:

@@ -49,7 +49,9 @@ public enum ErrorCode {
 	AI_REQUEST_FAILED(HttpStatus.BAD_GATEWAY, "레시피 추천에 실패했습니다. 잠시 후 다시 시도해 주세요."),
 	RECIPE_NO_RESULT(HttpStatus.BAD_GATEWAY, "추천할 수 있는 레시피를 받지 못했습니다. 다시 시도해 주세요."),
 	AI_QUOTA_EXCEEDED(HttpStatus.SERVICE_UNAVAILABLE, "AI 사용 한도를 넘었습니다. 잠시 후 다시 시도해 주세요."),
-	INVALID_RECEIPT_IMAGE(HttpStatus.BAD_REQUEST, "JPG, PNG, WEBP, HEIC 사진을 올려 주세요."),
+	INVALID_RECEIPT_IMAGE(HttpStatus.BAD_REQUEST, "JPG, PNG, WEBP 사진을 올려 주세요."),
+	// 큰 JPG·PNG는 서버가 줄여서 보내지만 WEBP는 줄일 수 없다
+	RECEIPT_IMAGE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "사진이 너무 큽니다. 3MB 이하 사진이나 JPG·PNG 사진으로 올려 주세요."),
 	IMAGE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "사진은 10MB까지 올릴 수 있습니다."),
 	RECEIPT_SCAN_FAILED(HttpStatus.BAD_GATEWAY, "영수증을 읽지 못했습니다. 잠시 후 다시 시도해 주세요."),
 	RECEIPT_NOT_RECOGNIZED(HttpStatus.BAD_REQUEST, "영수증 인식에 실패했습니다. 영수증이 잘 보이게 다시 찍어 주세요."),

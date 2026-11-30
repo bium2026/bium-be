@@ -29,13 +29,16 @@ jwt:
   # 액세스 토큰이 만료되면 다시 로그인하지 않고 새 토큰을 받는 리프레시 토큰의 유효 기간. 갱신할 때마다 새로 받는다
   refresh-token-validity: 14d
 
-gemini:
+claude:
   api-key: test-api-key
-  model: gemini-test
+  model: claude-test
+  effort: low
+  max-tokens: 1000
   base-url: http://localhost:0
-  temperature: 0.55
   connect-timeout: 1s
   read-timeout: 1s
+  max-retries: 0
+  refusal-fallback: true
 
 kamis:
   cert-key: test-cert-key

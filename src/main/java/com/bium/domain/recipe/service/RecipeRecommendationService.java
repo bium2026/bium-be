@@ -13,14 +13,14 @@ import com.bium.domain.recipe.recommendation.RecipeCandidateSelector;
 import com.bium.domain.recipe.recommendation.RecipePromptBuilder;
 import com.bium.domain.recipe.recommendation.RecommendationIngredient;
 import com.bium.domain.recipe.recommendation.RecommendedRecipe;
+import com.bium.global.claude.ClaudeClient;
 import com.bium.global.exception.BusinessException;
 import com.bium.global.exception.ErrorCode;
-import com.bium.global.gemini.GeminiClient;
 
 import lombok.RequiredArgsConstructor;
 
 /**
- * 냉장고 재료나 만들고 싶은 음식으로 Gemini에 레시피를 요청하고, 걸러낸 레시피를 돌려준다.
+ * 냉장고 재료나 만들고 싶은 음식으로 Claude API에 레시피를 요청하고, 걸러낸 레시피를 돌려준다.
  * 저장은 하지 않으며, 냉장고 조회와 저장은 RecipeService가 맡는다.
  */
 @Service
@@ -30,7 +30,7 @@ public class RecipeRecommendationService {
 	private static final Comparator<RecommendationIngredient> BY_EXPIRY_DATE = Comparator.comparing(
 		RecommendationIngredient::expiryDate, Comparator.nullsLast(Comparator.naturalOrder()));
 
-	private final GeminiClient geminiClient;
+	private final ClaudeClient claudeClient;
 	private final RecipePromptBuilder promptBuilder;
 	private final RecipeCandidateParser candidateParser;
 	private final RecipeCandidateSelector candidateSelector;
@@ -44,7 +44,7 @@ public class RecipeRecommendationService {
 		}
 
 		String prompt = promptBuilder.build(usableIngredients, today, prioritizeUrgent);
-		List<RecipeCandidate> candidates = candidateParser.parse(geminiClient.generateJson(prompt));
+		List<RecipeCandidate> candidates = candidateParser.parse(claudeClient.generateJson(prompt));
 		List<RecommendedRecipe> recipes = candidateSelector.select(candidates, usableIngredients);
 		if (recipes.isEmpty()) {
 			throw new BusinessException(ErrorCode.RECIPE_NO_RESULT);
@@ -57,7 +57,7 @@ public class RecipeRecommendationService {
 		LocalDate today = LocalDate.now(clock);
 		List<RecommendationIngredient> usableIngredients = usableIngredients(ingredients, today);
 
-		String response = geminiClient.generateJson(promptBuilder.buildTarget(dishName, usableIngredients, today));
+		String response = claudeClient.generateJson(promptBuilder.buildTarget(dishName, usableIngredients, today));
 		// 음식 이름이 아니면 빈 배열을 달라고 했으므로, 빈 배열이면 다시 시도해도 같은 결과로 본다
 		if (candidateParser.hasNoRecipes(response)) {
 			throw new BusinessException(ErrorCode.DISH_NOT_RECOGNIZED);

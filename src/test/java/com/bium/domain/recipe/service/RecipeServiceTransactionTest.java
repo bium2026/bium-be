@@ -24,18 +24,18 @@ import com.bium.domain.ingredient.entity.FridgeItem;
 import com.bium.domain.ingredient.entity.SectionType;
 import com.bium.domain.ingredient.entity.StorageType;
 import com.bium.domain.user.entity.User;
-import com.bium.global.gemini.GeminiClient;
+import com.bium.global.claude.ClaudeClient;
 
 import jakarta.persistence.EntityManager;
 
 /**
- * Gemini 응답을 기다리는 동안에는 트랜잭션이 열려 있지 않아야 한다.
+ * Claude 응답을 기다리는 동안에는 트랜잭션이 열려 있지 않아야 한다.
  * 테스트 트랜잭션 안에서는 확인할 수 없어서 데이터를 직접 넣고 지운다.
  */
 @SpringBootTest
 class RecipeServiceTransactionTest {
 
-	private static final String GEMINI_RESPONSE = """
+	private static final String CLAUDE_RESPONSE = """
 		{"recipes": [
 		  {"name": "두부 조림", "steps": ["두부를 굽는다", "간장에 졸인다"],
 		   "ingredients": [{"name": "두부", "amount": "1모", "required": true},
@@ -57,13 +57,13 @@ class RecipeServiceTransactionTest {
 	private Clock clock;
 
 	@MockitoBean
-	private GeminiClient geminiClient;
+	private ClaudeClient claudeClient;
 
 	private Long userId;
 	private Long fridgeId;
 
 	@Test
-	void Gemini를_기다리는_동안_트랜잭션을_열어_두지_않는다() {
+	void Claude를_기다리는_동안_트랜잭션을_열어_두지_않는다() {
 		saveFridgeWithTofu();
 		AtomicBoolean transactionActiveDuringAiCall = recordTransactionDuringAiCall();
 
@@ -73,7 +73,7 @@ class RecipeServiceTransactionTest {
 	}
 
 	@Test
-	void 만들고_싶은_음식도_Gemini를_기다리는_동안_트랜잭션을_열어_두지_않는다() {
+	void 만들고_싶은_음식도_Claude를_기다리는_동안_트랜잭션을_열어_두지_않는다() {
 		saveFridgeWithTofu();
 		AtomicBoolean transactionActiveDuringAiCall = recordTransactionDuringAiCall();
 
@@ -103,9 +103,9 @@ class RecipeServiceTransactionTest {
 
 	private AtomicBoolean recordTransactionDuringAiCall() {
 		AtomicBoolean transactionActiveDuringAiCall = new AtomicBoolean(true);
-		given(geminiClient.generateJson(anyString())).willAnswer(invocation -> {
+		given(claudeClient.generateJson(anyString())).willAnswer(invocation -> {
 			transactionActiveDuringAiCall.set(TransactionSynchronizationManager.isActualTransactionActive());
-			return GEMINI_RESPONSE;
+			return CLAUDE_RESPONSE;
 		});
 		return transactionActiveDuringAiCall;
 	}

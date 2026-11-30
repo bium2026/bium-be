@@ -1,17 +1,27 @@
 package com.bium.domain.receipt.service;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+
+import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.ImageInputStream;
 
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -22,31 +32,28 @@ import com.bium.domain.ingredient.repository.IngredientCatalogRepository;
 import com.bium.domain.receipt.dto.ReceiptScanResponse;
 import com.bium.domain.receipt.scan.ReceiptItemParser;
 import com.bium.domain.recipe.recommendation.RecommendationRateLimiter;
+import com.bium.global.claude.ClaudeClient;
 import com.bium.global.exception.BusinessException;
 import com.bium.global.exception.ErrorCode;
-import com.bium.global.gemini.GeminiClient;
 
 import lombok.RequiredArgsConstructor;
 
 /**
- * 영수증 사진을 Gemini로 읽어 냉장고에 넣을 식재료 후보를 돌려준다.
+ * 영수증 사진을 Claude API로 읽어 냉장고에 넣을 식재료 후보를 돌려준다.
  * 사진과 결과는 저장하지 않는다.
  */
 @Service
 @RequiredArgsConstructor
 public class ReceiptScanService {
 
-	// Gemini가 받는 사진 형식
-	private static final Set<String> SUPPORTED_IMAGE_TYPES = Set.of(
-		"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif");
+	// Claude API가 받는 사진 형식. HEIC·HEIF는 Claude API가 받지 않아서 뺐다
+	private static final Set<String> SUPPORTED_IMAGE_TYPES = Set.of("image/jpeg", "image/png", "image/webp");
 	private static final byte[] JPEG_SIGNATURE = {(byte)0xFF, (byte)0xD8, (byte)0xFF};
 	private static final byte[] PNG_SIGNATURE = {(byte)0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-	// HEIC·HEIF는 ftyp 상자의 브랜드로 알아본다. 휴대폰 사진은 heic, 그 밖의 HEIF는 mif1·msf1을 대표 브랜드로 쓴다
-	private static final Set<String> HEIC_BRANDS = Set.of(
-		"heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs");
-	private static final Set<String> HEIF_BRANDS = Set.of("mif1", "msf1");
-	// 사진 속 글자를 그대로 옮겨야 해서 레시피 추천보다 낮춘다
-	private static final double TEMPERATURE = 0.1;
+	// Claude API는 base64로 바꾼 사진이 5MB를 넘으면 받지 않는다. base64는 원본의 4/3배라 원본 기준으로 3.75MB다
+	public static final int MAX_CLAUDE_IMAGE_BYTES = 5 * 1024 * 1024 / 4 * 3;
+	// 이보다 큰 사진은 Claude API가 어차피 줄여서 읽으므로 긴 변을 여기에 맞춰 줄인다
+	public static final int MAX_CLAUDE_IMAGE_SIDE = 2576;
 
 	private static final String PROMPT = """
 		너는 장 본 영수증에서 식재료를 골라내는 도우미야.
@@ -77,27 +84,33 @@ public class ReceiptScanService {
 		""".formatted(ReceiptItemParser.MAX_SHELF_LIFE_DAYS, ReceiptItemParser.MAX_ITEMS).strip();
 
 	private final FridgeAccessValidator fridgeAccessValidator;
-	// Gemini 사용 한도를 레시피 추천과 함께 쓰므로 같은 제한기로 센다
+	// Claude API 사용 한도를 레시피 추천과 함께 쓰므로 같은 제한기로 센다
 	private final RecommendationRateLimiter rateLimiter;
-	private final GeminiClient geminiClient;
+	private final ClaudeClient claudeClient;
 	private final ReceiptItemParser itemParser;
 	private final IngredientCatalogRepository catalogRepository;
 	private final Clock clock;
 
 	public ReceiptScanResponse scan(Long userId, Long fridgeId, MultipartFile image) {
 		fridgeAccessValidator.validateMember(fridgeId, userId);
-		String mimeType = getSupportedMimeType(image);
+		validateContentType(image);
 		byte[] bytes = readBytes(image);
-		// Content-Type은 클라이언트가 정하므로, 사진이 아닌 파일로 Gemini를 부르지 않게 파일 앞부분으로 실제 형식을 확인한다
-		if (!isSupportedImage(bytes)) {
+		// Content-Type은 클라이언트가 정하므로, 사진이 아닌 파일로 Claude API를 부르지 않게 파일 앞부분으로 실제 형식을 확인한다.
+		// Claude API는 알려 준 형식과 실제 형식이 다르면 거절하므로 확인한 실제 형식으로 보낸다
+		String mimeType = detectMimeType(bytes);
+		if (mimeType == null) {
 			throw new BusinessException(ErrorCode.INVALID_RECEIPT_IMAGE);
 		}
-		// 잘못된 요청은 Gemini를 부르지 않으므로 호출 수를 쓰기 전에 거절한다
+		if (bytes.length > MAX_CLAUDE_IMAGE_BYTES) {
+			bytes = shrinkToJpeg(bytes);
+			mimeType = "image/jpeg";
+		}
+		// 잘못된 요청은 Claude API를 부르지 않으므로 호출 수를 쓰기 전에 거절한다
 		rateLimiter.check(String.valueOf(userId));
 
 		String text;
 		try {
-			text = geminiClient.generateJson(PROMPT, bytes, mimeType, TEMPERATURE);
+			text = claudeClient.generateJson(PROMPT, bytes, mimeType);
 		} catch (BusinessException exception) {
 			// 요청 실패 문구가 레시피 추천용이라 영수증 문구로 바꾼다. 한도 초과는 그대로 알린다
 			if (exception.getErrorCode() == ErrorCode.AI_REQUEST_FAILED) {
@@ -127,7 +140,7 @@ public class ReceiptScanService {
 			.toList();
 	}
 
-	private String getSupportedMimeType(MultipartFile image) {
+	private void validateContentType(MultipartFile image) {
 		if (image == null || image.isEmpty() || image.getContentType() == null) {
 			throw new BusinessException(ErrorCode.INVALID_RECEIPT_IMAGE);
 		}
@@ -135,33 +148,64 @@ public class ReceiptScanService {
 		if (!SUPPORTED_IMAGE_TYPES.contains(mimeType)) {
 			throw new BusinessException(ErrorCode.INVALID_RECEIPT_IMAGE);
 		}
-		return mimeType;
 	}
 
-	private boolean isSupportedImage(byte[] bytes) {
-		return startsWith(bytes, JPEG_SIGNATURE)
-			|| startsWith(bytes, PNG_SIGNATURE)
-			|| (ascii(bytes, 0).equals("RIFF") && ascii(bytes, 8).equals("WEBP"))
-			|| isHeif(bytes);
+	private String detectMimeType(byte[] bytes) {
+		if (startsWith(bytes, JPEG_SIGNATURE)) {
+			return "image/jpeg";
+		}
+		if (startsWith(bytes, PNG_SIGNATURE)) {
+			return "image/png";
+		}
+		if (ascii(bytes, 0).equals("RIFF") && ascii(bytes, 8).equals("WEBP")) {
+			return "image/webp";
+		}
+		return null;
 	}
 
-	// ftyp 상자: 크기(4바이트) "ftyp" 대표 브랜드(4) 버전(4) 호환 브랜드(4바이트씩)
-	private boolean isHeif(byte[] bytes) {
-		if (!ascii(bytes, 4).equals("ftyp")) {
-			return false;
-		}
-		String majorBrand = ascii(bytes, 8);
-		if (HEIC_BRANDS.contains(majorBrand) || HEIF_BRANDS.contains(majorBrand)) {
-			return true;
-		}
-		// AVIF도 호환 브랜드에 mif1을 넣으므로 호환 브랜드는 HEIC 브랜드만 본다
-		int boxEnd = Math.min(bytes.length, ByteBuffer.wrap(bytes).getInt());
-		for (int offset = 16; offset + 4 <= boxEnd; offset += 4) {
-			if (HEIC_BRANDS.contains(ascii(bytes, offset))) {
-				return true;
+	// Claude API 한도보다 큰 JPG·PNG는 긴 변을 MAX_CLAUDE_IMAGE_SIDE 이하로 솎아 읽어 JPG로 다시 만든다.
+	// 솎아 읽으면 큰 사진도 줄인 크기만큼만 메모리를 쓴다. JDK가 WEBP를 읽지 못해서 큰 WEBP는 거절한다
+	private byte[] shrinkToJpeg(byte[] bytes) {
+		try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+			Iterator<ImageReader> readers = input == null ? null : ImageIO.getImageReaders(input);
+			if (readers == null || !readers.hasNext()) {
+				throw new BusinessException(ErrorCode.RECEIPT_IMAGE_TOO_LARGE);
 			}
+			ImageReader reader = readers.next();
+			BufferedImage source;
+			try {
+				reader.setInput(input, true, true);
+				int longSide = Math.max(reader.getWidth(0), reader.getHeight(0));
+				int step = Math.max(1, (longSide + MAX_CLAUDE_IMAGE_SIDE - 1) / MAX_CLAUDE_IMAGE_SIDE);
+				ImageReadParam param = reader.getDefaultReadParam();
+				param.setSourceSubsampling(step, step, 0, 0);
+				source = reader.read(0, param);
+			} finally {
+				reader.dispose();
+			}
+			// PNG의 투명한 부분은 JPG에 담을 수 없어서 흰 바탕에 옮겨 그린다
+			BufferedImage rgb = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_RGB);
+			Graphics2D graphics = rgb.createGraphics();
+			try {
+				graphics.setColor(Color.WHITE);
+				graphics.fillRect(0, 0, rgb.getWidth(), rgb.getHeight());
+				graphics.drawImage(source, 0, 0, null);
+			} finally {
+				graphics.dispose();
+			}
+			ByteArrayOutputStream output = new ByteArrayOutputStream();
+			ImageIO.write(rgb, "jpg", output);
+			if (output.size() > MAX_CLAUDE_IMAGE_BYTES) {
+				throw new BusinessException(ErrorCode.RECEIPT_IMAGE_TOO_LARGE);
+			}
+			return output.toByteArray();
+		} catch (IOException | RuntimeException exception) {
+			if (exception instanceof BusinessException businessException) {
+				throw businessException;
+			}
+			// 형식은 맞지만 깨진 파일은 읽는 도중 실패한다
+			throw new BusinessException(ErrorCode.INVALID_RECEIPT_IMAGE, exception);
 		}
-		return false;
 	}
 
 	private boolean startsWith(byte[] bytes, byte[] signature) {

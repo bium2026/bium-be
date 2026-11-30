@@ -20,7 +20,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Gemini가 영수증에서 읽은 품목 JSON을 화면에 보여 줄 후보로 바꾼다.
+ * Claude가 영수증에서 읽은 품목 JSON을 화면에 보여 줄 후보로 바꾼다.
  * 형식에 맞지 않는 값은 버리거나 비워서, 사용자가 화면에서 바로 고칠 수 있는 값만 돌려준다.
  * 영수증이 아닌 사진에서도 보이는 음식을 재료로 지어내는 일이 있어, 영수증이라고 답하지 않으면 인식 실패로 알린다.
  */

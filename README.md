@@ -29,7 +29,7 @@ flowchart LR
         DB[("MySQL :3306")]
     end
 
-    GEM["Gemini API"]
+    GEM["Claude API<br/>(직접 또는 MonoRouter 경유)"]
     NUT["식품영양성분 DB API"]
     SMTP["SMTP 메일 서버"]
 

@@ -7,7 +7,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
-// 추천한 음식 이름은 레시피 추천(Gemini)에 그대로 넘길 수 있어서 레시피 추천 요청과 같은 조건으로 막는다
+// 추천한 음식 이름은 레시피 추천(Claude API)에 그대로 넘길 수 있어서 레시피 추천 요청과 같은 조건으로 막는다
 public record FeedCommentCreateRequest(
 	@NotBlank(message = "코멘트를 입력해 주세요.")
 	@Size(max = 200, message = "코멘트는 200자까지 쓸 수 있습니다.")

@@ -40,7 +40,7 @@ import com.bium.domain.recipe.recommendation.RecommendationRateLimiter;
 import com.bium.domain.recipe.repository.RecipeRepository;
 import com.bium.domain.shopping.repository.ShoppingListItemRepository;
 import com.bium.domain.user.entity.User;
-import com.bium.global.gemini.GeminiClient;
+import com.bium.global.claude.ClaudeClient;
 import com.jayway.jsonpath.JsonPath;
 
 import jakarta.persistence.EntityManager;
@@ -85,7 +85,7 @@ class TargetRecipeControllerTest {
 	private Clock clock;
 
 	@MockitoBean
-	private GeminiClient geminiClient;
+	private ClaudeClient claudeClient;
 
 	@MockitoBean
 	private RecommendationRateLimiter rateLimiter;
@@ -109,7 +109,7 @@ class TargetRecipeControllerTest {
 		saveItem("김치", today.plusDays(5));
 		// 유통기한이 지난 재료는 없는 재료로 보고 사야 할 재료로 알려 준다
 		saveItem("돼지고기", today.minusDays(1));
-		given(geminiClient.generateJson(anyString())).willReturn(KIMCHI_STEW);
+		given(claudeClient.generateJson(anyString())).willReturn(KIMCHI_STEW);
 
 		String response = recommendTarget(ownerToken, "{\"dishName\": \" 김치찌개 \"}")
 			.andExpect(status().isOk())
@@ -129,7 +129,7 @@ class TargetRecipeControllerTest {
 			.andReturn().getResponse().getContentAsString();
 
 		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
-		verify(geminiClient).generateJson(prompt.capture());
+		verify(claudeClient).generateJson(prompt.capture());
 		assertThat(prompt.getValue()).contains("만들고 싶은 음식: 김치찌개\n", "- 김치").doesNotContain("- 돼지고기");
 		verify(rateLimiter).check(String.valueOf(owner.getId()));
 
@@ -148,7 +148,7 @@ class TargetRecipeControllerTest {
 
 	@Test
 	void 냉장고가_비어_있어도_기본_양념을_뺀_재료를_모두_MISSING으로_돌려준다() throws Exception {
-		given(geminiClient.generateJson(anyString())).willReturn(KIMCHI_STEW);
+		given(claudeClient.generateJson(anyString())).willReturn(KIMCHI_STEW);
 
 		recommendTarget(ownerToken, "{\"dishName\": \"김치찌개\"}")
 			.andExpect(status().isOk())
@@ -159,7 +159,7 @@ class TargetRecipeControllerTest {
 
 	@Test
 	void 음식으로_알아볼_수_없으면_422를_반환하고_저장하지_않는다() throws Exception {
-		given(geminiClient.generateJson(anyString())).willReturn("{\"recipes\": []}");
+		given(claudeClient.generateJson(anyString())).willReturn("{\"recipes\": []}");
 
 		recommendTarget(ownerToken, "{\"dishName\": \"자동차\"}")
 			.andExpect(status().isUnprocessableContent())
@@ -170,7 +170,7 @@ class TargetRecipeControllerTest {
 
 	@Test
 	void recipes가_배열이_아닌_잘못된_응답이면_음식을_탓하지_않고_502를_반환한다() throws Exception {
-		given(geminiClient.generateJson(anyString())).willReturn("""
+		given(claudeClient.generateJson(anyString())).willReturn("""
 			{"recipes": {"name": "김치찌개", "steps": ["끓인다"], "ingredients": [{"name": "김치", "required": true}]}}
 			""");
 
@@ -181,7 +181,7 @@ class TargetRecipeControllerTest {
 
 	@Test
 	void 재료_이름이_모두_비어_있으면_502를_반환한다() throws Exception {
-		given(geminiClient.generateJson(anyString())).willReturn("""
+		given(claudeClient.generateJson(anyString())).willReturn("""
 			{"recipes": [{"name": "김치찌개", "steps": ["끓인다"],
 			  "ingredients": [{"name": " ", "required": true}, {"name": null}, {"name": "!!"}]}]}
 			""");
@@ -194,7 +194,7 @@ class TargetRecipeControllerTest {
 
 	@Test
 	void 조리_단계가_없는_레시피만_받으면_502를_반환하고_저장하지_않는다() throws Exception {
-		given(geminiClient.generateJson(anyString())).willReturn("""
+		given(claudeClient.generateJson(anyString())).willReturn("""
 			{"recipes": [{"name": "김치찌개", "ingredients": [{"name": "김치", "required": true}], "steps": []}]}
 			""");
 
@@ -206,7 +206,7 @@ class TargetRecipeControllerTest {
 	}
 
 	@Test
-	void 음식_이름이_비었거나_50자를_넘으면_Gemini를_부르지_않고_400을_반환한다() throws Exception {
+	void 음식_이름이_비었거나_50자를_넘으면_Claude를_부르지_않고_400을_반환한다() throws Exception {
 		recommendTarget(ownerToken, "{\"dishName\": \"  \"}")
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.error.message").value("만들고 싶은 음식을 입력해 주세요."));
@@ -226,19 +226,19 @@ class TargetRecipeControllerTest {
 		recommendTarget(ownerToken, "{\"dishName\": \"​\"}")
 			.andExpect(status().isBadRequest());
 
-		verify(geminiClient, never()).generateJson(anyString());
+		verify(claudeClient, never()).generateJson(anyString());
 		verify(rateLimiter, never()).check(anyString());
 	}
 
 	@Test
-	void 멤버가_아니면_Gemini를_부르지_않고_404를_반환한다() throws Exception {
+	void 멤버가_아니면_Claude를_부르지_않고_404를_반환한다() throws Exception {
 		User stranger = em.merge(new User("stranger", "password", "남"));
 
 		recommendTarget(jwtProvider.createAccessToken(stranger.getId()), "{\"dishName\": \"김치찌개\"}")
 			.andExpect(status().isNotFound())
 			.andExpect(jsonPath("$.error.code").value("FRIDGE_NOT_FOUND"));
 
-		verify(geminiClient, never()).generateJson(anyString());
+		verify(claudeClient, never()).generateJson(anyString());
 		verify(rateLimiter, never()).check(anyString());
 	}
 

@@ -24,9 +24,9 @@ import com.bium.domain.recipe.recommendation.RecipeCandidateSelector;
 import com.bium.domain.recipe.recommendation.RecipePromptBuilder;
 import com.bium.domain.recipe.recommendation.RecommendationIngredient;
 import com.bium.domain.recipe.recommendation.RecommendedRecipe;
+import com.bium.global.claude.ClaudeClient;
 import com.bium.global.exception.BusinessException;
 import com.bium.global.exception.ErrorCode;
-import com.bium.global.gemini.GeminiClient;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -34,7 +34,7 @@ class RecipeRecommendationServiceTest {
 
 	private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 	private static final LocalDate TODAY = LocalDate.of(2026, 10, 19);
-	private static final String GEMINI_RESPONSE = """
+	private static final String CLAUDE_RESPONSE = """
 		{"recipes": [
 		  {"name": "두부 계란 볶음밥", "cookTimeMinutes": 12, "difficulty": "EASY", "servings": 1,
 		   "caloriesKcal": 430, "emoji": "🍳", "summary": "두부와 계란으로 만드는 볶음밥",
@@ -51,9 +51,9 @@ class RecipeRecommendationServiceTest {
 		]}
 		""";
 
-	private final GeminiClient geminiClient = mock(GeminiClient.class);
+	private final ClaudeClient claudeClient = mock(ClaudeClient.class);
 	private final RecipeRecommendationService service = new RecipeRecommendationService(
-		geminiClient,
+		claudeClient,
 		new RecipePromptBuilder(),
 		new RecipeCandidateParser(JsonMapper.shared()),
 		new RecipeCandidateSelector(),
@@ -67,7 +67,7 @@ class RecipeRecommendationServiceTest {
 
 	@Test
 	void 걸러낸_추천_레시피와_사용한_냉장고_재료를_돌려준다() {
-		given(geminiClient.generateJson(anyString())).willReturn(GEMINI_RESPONSE);
+		given(claudeClient.generateJson(anyString())).willReturn(CLAUDE_RESPONSE);
 
 		List<RecommendedRecipe> recipes = service.recommend(List.of(tofu, egg, expiredMilk), true);
 
@@ -82,12 +82,12 @@ class RecipeRecommendationServiceTest {
 
 	@Test
 	void 프롬프트에는_유통기한이_남은_재료만_가까운_순서로_넣는다() {
-		given(geminiClient.generateJson(anyString())).willReturn(GEMINI_RESPONSE);
+		given(claudeClient.generateJson(anyString())).willReturn(CLAUDE_RESPONSE);
 
 		service.recommend(List.of(rice, tofu, expiredMilk, egg), false);
 
 		ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
-		verify(geminiClient).generateJson(prompt.capture());
+		verify(claudeClient).generateJson(prompt.capture());
 		assertThat(prompt.getValue())
 			.contains("- 계란 (🥚) / D-0\n- 두부 (🧊) / D-2\n- 쌀 (🍚) / 유통기한 없음")
 			.contains("임박 재료 우선 조건은 약하게 반영해.")
@@ -100,12 +100,12 @@ class RecipeRecommendationServiceTest {
 			.isInstanceOf(BusinessException.class)
 			.extracting("errorCode")
 			.isEqualTo(ErrorCode.NO_USABLE_INGREDIENT);
-		verify(geminiClient, never()).generateJson(anyString());
+		verify(claudeClient, never()).generateJson(anyString());
 	}
 
 	@Test
 	void 걸러낸_뒤_레시피가_없으면_결과_없음으로_처리한다() {
-		given(geminiClient.generateJson(anyString())).willReturn("{\"recipes\": []}");
+		given(claudeClient.generateJson(anyString())).willReturn("{\"recipes\": []}");
 
 		assertThatThrownBy(() -> service.recommend(List.of(tofu), true))
 			.isInstanceOf(BusinessException.class)
