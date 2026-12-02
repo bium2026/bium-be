@@ -1,6 +1,8 @@
 package com.bium.domain.shopping.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -27,6 +29,8 @@ import com.bium.domain.auth.service.JwtProvider;
 import com.bium.domain.fridge.entity.Fridge;
 import com.bium.domain.fridge.entity.FridgeMember;
 import com.bium.domain.fridge.entity.MemberRole;
+import com.bium.domain.ingredient.entity.IngredientCatalog;
+import com.bium.domain.ingredient.entity.IngredientCategory;
 import com.bium.domain.recipe.entity.Recipe;
 import com.bium.domain.shopping.entity.MarketPrice;
 import com.bium.domain.shopping.entity.ShoppingListItem;
@@ -500,6 +504,59 @@ class ShoppingListItemControllerTest {
 
 	private long countItems() {
 		return em.createQuery("select count(s) from ShoppingListItem s", Long.class).getSingleResult();
+	}
+
+	@Test
+	void 항목마다_이름이_같은_도감_재료의_카테고리를_주고_맞는_재료가_없으면_null을_준다() throws Exception {
+		basicCatalog("테스트배추", IngredientCategory.VEGETABLE);
+		basicCatalog("테스트우유", IngredientCategory.DAIRY);
+
+		add(ownerToken, "{\"name\": \"테스트 배추\"}")
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.data.category").value("VEGETABLE"));
+		addAll(ownerToken, "{\"names\": [\"테스트우유\", \"처음보는재료\"]}")
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.data.items[0].category").value("DAIRY"))
+			.andExpect(jsonPath("$.data.items[1].category").value(nullValue()));
+
+		getItems(memberToken)
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.items[?(@.name=='테스트 배추')].category").value("VEGETABLE"))
+			.andExpect(jsonPath("$.data.items[?(@.name=='테스트우유')].category").value("DAIRY"))
+			.andExpect(jsonPath("$.data.items[?(@.name=='처음보는재료')].category").value(contains(nullValue())));
+	}
+
+	@Test
+	void 이름이_같은_내_재료가_있으면_기본_재료보다_내_재료의_카테고리를_쓰고_다른_멤버에게는_기본_재료의_카테고리를_준다()
+		throws Exception {
+		basicCatalog("테스트버섯", IngredientCategory.VEGETABLE);
+		em.persist(IngredientCatalog.builder().owner(owner).name("테스트버섯").emoji("🍄")
+			.category(IngredientCategory.ETC).shelfLifeDays(7).build());
+
+		add(ownerToken, "{\"name\": \"테스트버섯\"}")
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.data.category").value("ETC"));
+		getItems(memberToken)
+			.andExpect(jsonPath("$.data.items[0].category").value("VEGETABLE"));
+	}
+
+	@Test
+	void 체크하거나_이름을_바꾼_응답에도_카테고리를_주고_바꾼_이름으로_다시_찾는다() throws Exception {
+		basicCatalog("테스트사과", IngredientCategory.FRUIT);
+		basicCatalog("테스트돼지고기", IngredientCategory.MEAT);
+		ShoppingListItem item = ShoppingListItem.builder().fridge(fridge).createdBy(owner).name("테스트사과").build();
+		em.persist(item);
+
+		check(item.getId(), ownerToken, "{\"checked\": true}")
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.category").value("FRUIT"));
+		rename(item.getId(), ownerToken, "{\"name\": \"테스트돼지고기\"}")
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.category").value("MEAT"));
+	}
+
+	private void basicCatalog(String name, IngredientCategory category) {
+		em.persist(IngredientCatalog.builder().name(name).emoji("🥬").category(category).shelfLifeDays(7).build());
 	}
 
 	private ResultActions getItems(String token) throws Exception {
