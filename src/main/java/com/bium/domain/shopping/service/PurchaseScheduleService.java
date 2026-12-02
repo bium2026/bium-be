@@ -21,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 
 /**
  * 재료마다 이 냉장고에 넣은 날로 다음 구매 날짜를 계산한다. 지운·다 쓴 재료도 구매 기록으로 센다.
+ * 넣은 날 바로 지운 재료는 잘못 넣은 것으로 보고 세지 않는다(요리로 다 쓴 재료는 센다).
  */
 @Service
 @RequiredArgsConstructor
