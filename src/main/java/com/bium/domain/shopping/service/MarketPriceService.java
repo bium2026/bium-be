@@ -109,9 +109,10 @@ public class MarketPriceService {
 		return result;
 	}
 
+	// 저장된 시세 중 가장 최근 조사일. 없으면 null이다
 	@Transactional(readOnly = true)
-	public boolean hasAny() {
-		return marketPriceRepository.count() > 0;
+	public LocalDate findLatestSurveyDate() {
+		return marketPriceRepository.findLatestSurveyDate();
 	}
 
 	private Map<String, MarketPrice> findSaved(Collection<String> kamisNames) {

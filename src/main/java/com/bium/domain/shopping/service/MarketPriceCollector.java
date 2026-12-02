@@ -41,15 +41,19 @@ public class MarketPriceCollector {
 	}
 
 	/**
-	 * 저장된 시세가 하나도 없을 때만 가장 최근에 조사한 날의 가격을 받는다.
-	 * 처음 켠 서버도 18시 예약 작업을 기다리지 않고 장보기 시세를 보여 주려는 것이다.
+	 * 저장된 시세가 없거나 가장 최근 조사일이 그제 이전이면 가장 최근에 조사한 날의 가격을 받는다.
+	 * 처음 켠 서버나 18시에 꺼져 있던 서버도 예약 작업을 기다리지 않고 장보기 시세를 보여 주려는 것이다.
+	 * 예전에는 한 줄이라도 있으면 건너뛰어서, 오래전에 일부 부류만 받은 시세가 계속 남았다.
+	 * 어제·오늘 받은 부류가 하나라도 있으면 받지 않으므로, 그날 빠진 부류는 다음 18시 예약 작업이 채운다.
+	 * 주말·공휴일 다음 날에는 최근 조사일이 그제 이전이라 켤 때마다 다시 받지만 같은 값을 덮어쓸 뿐이다.
 	 * 오늘 가격이 아직 안 올라왔거나 주말·공휴일이면 가격이 있는 날이 나올 때까지 하루씩 거슬러 간다.
 	 */
-	public void collectLatestIfEmpty() {
-		if (marketPriceService.hasAny()) {
+	public void collectLatestIfStale() {
+		LocalDate today = LocalDate.now(clock);
+		LocalDate latest = marketPriceService.findLatestSurveyDate();
+		if (latest != null && !latest.isBefore(today.minusDays(1))) {
 			return;
 		}
-		LocalDate today = LocalDate.now(clock);
 		for (int daysBack = 0; daysBack < MAX_DAYS_BACK; daysBack++) {
 			LocalDate day = today.minusDays(daysBack);
 			List<KamisPrice> prices = fetch(day);
@@ -67,10 +71,19 @@ public class MarketPriceCollector {
 		log.warn("최근 {}일 동안 조사한 KAMIS 소매가가 없어 시세를 채우지 못했습니다.", MAX_DAYS_BACK);
 	}
 
+	// 조사하지 않은 날도 KAMIS는 가격 자리에 "-"를 담아 줄을 보내므로, 한 줄도 오지 않은 부류는 호출이 실패한 것이다.
+	// 시간 초과처럼 잠깐의 실패로 그 부류 시세가 통째로 빠지지 않게 한 번 더 부른다
 	private List<KamisPrice> fetch(LocalDate day) {
 		List<KamisPrice> prices = new ArrayList<>();
 		for (String categoryCode : CATEGORY_CODES) {
-			prices.addAll(kamisClient.fetchRetailPrices(categoryCode, day));
+			List<KamisPrice> categoryPrices = kamisClient.fetchRetailPrices(categoryCode, day);
+			if (categoryPrices.isEmpty()) {
+				categoryPrices = kamisClient.fetchRetailPrices(categoryCode, day);
+			}
+			if (categoryPrices.isEmpty()) {
+				log.warn("KAMIS에서 이 부류의 가격을 받지 못했습니다. date={}, category={}", day, categoryCode);
+			}
+			prices.addAll(categoryPrices);
 		}
 		return prices;
 	}
