@@ -76,7 +76,7 @@ class PurchasedItemMoveConcurrencyTest {
 
 	@Test
 	void 동시에_두_번_옮겨도_냉장고_재료는_하나만_생긴다() throws Exception {
-		PurchasedItemMoveRequest request = new PurchasedItemMoveRequest(StorageType.FRIDGE, SectionType.CENTER, 0);
+		PurchasedItemMoveRequest request = new PurchasedItemMoveRequest(StorageType.FRIDGE, SectionType.CENTER, 0, null);
 		ExecutorService executor = Executors.newFixedThreadPool(2);
 		CountDownLatch start = new CountDownLatch(1);
 		List<Future<ErrorCode>> results = new ArrayList<>();

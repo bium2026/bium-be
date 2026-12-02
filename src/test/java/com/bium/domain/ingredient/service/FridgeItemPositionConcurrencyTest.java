@@ -92,7 +92,7 @@ class FridgeItemPositionConcurrencyTest {
 			Long purchasedItemId = createPurchasedItem();
 			List<Object> results = runTogether(
 				() -> purchasedItemService.moveToFridge(userId, purchasedItemId,
-					new PurchasedItemMoveRequest(StorageType.FRIDGE, SectionType.CENTER, 0)),
+					new PurchasedItemMoveRequest(StorageType.FRIDGE, SectionType.CENTER, 0, null)),
 				() -> fridgeItemService.changePosition(userId, itemIds.get(0), position(0)));
 
 			assertThat(results).allMatch(result -> !(result instanceof Exception));
