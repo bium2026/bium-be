@@ -93,6 +93,15 @@ Table ingredient_user_images {   // 기본 재료(owner_id NULL)에 사용자가
   indexes { (user_id, catalog_id) [pk] }
 }
 
+Table ingredient_user_settings {   // 기본 재료(owner_id NULL)에 사용자가 정한 이모지·기본 유통기한. 정한 사용자의 도감과 그 사용자가 넣거나 담는 재료에만 쓴다
+  user_id         bigint [ref: > users.id, not null]
+  catalog_id      bigint [ref: > ingredient_catalog.id, not null]
+  emoji           varchar(16) [null, note: '비면 기본 재료의 이모지']
+  shelf_life_days int [null, note: '비면 기본 재료의 기본 유통기한. 1~365']
+  updated_at      datetime
+  indexes { (user_id, catalog_id) [pk] }
+}
+
 Table ingredient_favorites {   // 도감 즐겨찾기 (사용자별). 도감 목록에서 위쪽에 보여 준다
   user_id    bigint [ref: > users.id, not null]
   catalog_id bigint [ref: > ingredient_catalog.id, not null]

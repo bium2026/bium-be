@@ -28,7 +28,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.bium.domain.fridge.service.FridgeAccessValidator;
 import com.bium.domain.ingredient.entity.IngredientCatalog;
+import com.bium.domain.ingredient.entity.IngredientUserSetting;
 import com.bium.domain.ingredient.repository.IngredientCatalogRepository;
+import com.bium.domain.ingredient.service.IngredientUserSettingFinder;
 import com.bium.domain.receipt.dto.ReceiptScanResponse;
 import com.bium.domain.receipt.scan.ReceiptItemParser;
 import com.bium.domain.recipe.recommendation.RecommendationRateLimiter;
@@ -89,6 +91,7 @@ public class ReceiptScanService {
 	private final ClaudeClient claudeClient;
 	private final ReceiptItemParser itemParser;
 	private final IngredientCatalogRepository catalogRepository;
+	private final IngredientUserSettingFinder ingredientUserSettingFinder;
 	private final Clock clock;
 
 	public ReceiptScanResponse scan(Long userId, Long fridgeId, MultipartFile image) {
@@ -118,18 +121,21 @@ public class ReceiptScanService {
 			}
 			throw exception;
 		}
-		return new ReceiptScanResponse(useBasicCatalogEmoji(itemParser.parse(text, LocalDate.now(clock))));
+		return new ReceiptScanResponse(useBasicCatalogEmoji(userId, itemParser.parse(text, LocalDate.now(clock))));
 	}
 
-	// 기본 재료와 이름이 같으면 도감 아이콘을 쓴다. 모델이 고른 이모지가 재료마다 달라지거나, 두부처럼 맞는 이모지가 없는 재료에 엉뚱한 기호를 넣는 일을 막는다
-	private List<ReceiptScanResponse.Item> useBasicCatalogEmoji(List<ReceiptScanResponse.Item> items) {
+	// 기본 재료와 이름이 같으면 도감 아이콘을 쓴다. 모델이 고른 이모지가 재료마다 달라지거나, 두부처럼 맞는 이모지가 없는 재료에 엉뚱한 기호를 넣는 일을 막는다.
+	// 기본 재료에 내가 정한 이모지가 있으면 그 값을 쓴다
+	private List<ReceiptScanResponse.Item> useBasicCatalogEmoji(Long userId, List<ReceiptScanResponse.Item> items) {
 		if (items.isEmpty()) {
 			return items;
 		}
+		Map<Long, IngredientUserSetting> settings = ingredientUserSettingFinder.findAll(userId);
 		Map<String, String> basicEmojis = new HashMap<>();
 		for (IngredientCatalog catalog : catalogRepository.findAllByOwnerIsNullOrderByIdAsc()) {
-			if (catalog.getEmoji() != null && !catalog.getEmoji().isBlank()) {
-				basicEmojis.putIfAbsent(catalog.getName(), catalog.getEmoji());
+			String emoji = catalog.emojiFor(settings.get(catalog.getId()));
+			if (emoji != null && !emoji.isBlank()) {
+				basicEmojis.putIfAbsent(catalog.getName(), emoji);
 			}
 		}
 		return items.stream()

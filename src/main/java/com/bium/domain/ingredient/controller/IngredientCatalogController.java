@@ -17,6 +17,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.bium.domain.ingredient.dto.IngredientCatalogCreateRequest;
 import com.bium.domain.ingredient.dto.IngredientCatalogListResponse;
+import com.bium.domain.ingredient.dto.IngredientCatalogMySettingsRequest;
 import com.bium.domain.ingredient.dto.IngredientCatalogResponse;
 import com.bium.domain.ingredient.service.IngredientCatalogService;
 import com.bium.global.response.ApiResponse;
@@ -50,6 +51,14 @@ public class IngredientCatalogController {
 		@PathVariable Long catalogId, @Valid @RequestBody IngredientCatalogCreateRequest request) {
 		return ResponseEntity.ok(ApiResponse.success(
 			ingredientCatalogService.update(Long.valueOf(jwt.getSubject()), catalogId, request)));
+	}
+
+	// 기본 재료에 내 이모지·기본 유통기한을 정한다. 이름·카테고리는 바꿀 수 없다
+	@PutMapping("/{catalogId}/my-settings")
+	public ResponseEntity<ApiResponse<IngredientCatalogResponse>> changeMySettings(@AuthenticationPrincipal Jwt jwt,
+		@PathVariable Long catalogId, @Valid @RequestBody IngredientCatalogMySettingsRequest request) {
+		return ResponseEntity.ok(ApiResponse.success(
+			ingredientCatalogService.changeMySettings(Long.valueOf(jwt.getSubject()), catalogId, request)));
 	}
 
 	// 프론트의 공통 요청 함수는 응답 본문을 읽어 성공 여부를 판단하므로 204 대신 공통 응답 형식으로 돌려준다

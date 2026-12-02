@@ -2,6 +2,7 @@ package com.bium.domain.ingredient.service;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -14,6 +15,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.bium.domain.ingredient.dto.IngredientCatalogCreateRequest;
 import com.bium.domain.ingredient.dto.IngredientCatalogListResponse;
+import com.bium.domain.ingredient.dto.IngredientCatalogMySettingsRequest;
 import com.bium.domain.ingredient.dto.IngredientCatalogResponse;
 import com.bium.domain.ingredient.dto.IngredientImageLookup;
 import com.bium.domain.ingredient.entity.IngredientCatalog;
@@ -22,10 +24,13 @@ import com.bium.domain.ingredient.entity.IngredientFavoriteId;
 import com.bium.domain.ingredient.entity.IngredientImage;
 import com.bium.domain.ingredient.entity.IngredientUserImage;
 import com.bium.domain.ingredient.entity.IngredientUserImageId;
+import com.bium.domain.ingredient.entity.IngredientUserSetting;
+import com.bium.domain.ingredient.entity.IngredientUserSettingId;
 import com.bium.domain.ingredient.repository.IngredientCatalogRepository;
 import com.bium.domain.ingredient.repository.IngredientFavoriteRepository;
 import com.bium.domain.ingredient.repository.IngredientImageRepository;
 import com.bium.domain.ingredient.repository.IngredientUserImageRepository;
+import com.bium.domain.ingredient.repository.IngredientUserSettingRepository;
 import com.bium.domain.user.repository.UserRepository;
 import com.bium.global.exception.BusinessException;
 import com.bium.global.exception.ErrorCode;
@@ -37,6 +42,7 @@ import lombok.RequiredArgsConstructor;
  * 기본 재료는 즐겨찾기와 냉장고에 넣기는 되지만, 사용자가 지울 수 없다.
  * 이모지 대신 사진을 올릴 수 있다. 내가 추가한 재료의 사진은 그 재료로 넣은 냉장고 재료·장본 음식을 보는 누구에게나 보이고,
  * 기본 재료의 사진은 같이 쓰는 재료라서 올린 사용자에게만 보인다(ingredient_user_images).
+ * 기본 재료의 이모지·기본 유통기한도 사용자마다 따로 정할 수 있고, 정한 사용자에게만 쓴다(ingredient_user_settings).
  */
 @Service
 @RequiredArgsConstructor
@@ -47,6 +53,8 @@ public class IngredientCatalogService {
 	private final IngredientFavoriteRepository ingredientFavoriteRepository;
 	private final IngredientImageRepository ingredientImageRepository;
 	private final IngredientUserImageRepository ingredientUserImageRepository;
+	private final IngredientUserSettingRepository ingredientUserSettingRepository;
+	private final IngredientUserSettingFinder ingredientUserSettingFinder;
 	private final IngredientImageProcessor ingredientImageProcessor;
 	private final IngredientImageLookupService ingredientImageLookupService;
 	private final UserRepository userRepository;
@@ -61,8 +69,10 @@ public class IngredientCatalogService {
 			.filter(catalog -> !myNames.contains(catalog.getName()))
 			.toList();
 		IngredientImageLookup images = ingredientImageLookupService.forAllCatalogs(userId);
+		Map<Long, IngredientUserSetting> settings = ingredientUserSettingFinder.findAll(userId);
 		List<IngredientCatalogResponse> ingredients = Stream.concat(mine.stream(), basics.stream())
-			.map(catalog -> IngredientCatalogResponse.from(catalog, favoriteIds.contains(catalog.getId()), images))
+			.map(catalog -> IngredientCatalogResponse.from(catalog, favoriteIds.contains(catalog.getId()), images,
+				settings.get(catalog.getId())))
 			// 정렬이 안정적이라 같은 그룹 안에서는 최근 순서가 유지된다
 			.sorted(Comparator.comparing(IngredientCatalogResponse::favorite).reversed())
 			.toList();
@@ -92,7 +102,7 @@ public class IngredientCatalogService {
 			// 같은 이름을 동시에 추가하면 위 확인을 둘 다 통과하고 (owner_key, name) 유니크 제약에서 걸린다
 			throw new BusinessException(ErrorCode.DUPLICATE_CATALOG_NAME);
 		}
-		return IngredientCatalogResponse.from(catalog, false, IngredientImageLookup.NONE);
+		return IngredientCatalogResponse.from(catalog, false, IngredientImageLookup.NONE, null);
 	}
 
 	// 내가 추가한 재료의 이름·아이콘·카테고리·기본 유통기한·구매 주기를 바꾼다. 이 재료로 넣은 냉장고 재료·장본 음식은
@@ -122,6 +132,34 @@ public class IngredientCatalogService {
 		return imageResponse(userId, catalog);
 	}
 
+	// 기본 재료에 내 이모지·기본 유통기한을 정한다. 둘 다 비우면 내 설정을 지워 기본 재료 값으로 돌아간다.
+	// 내 재료는 재료 수정(update)으로 고치므로 400을 준다. 같은 사용자의 요청이 겹치면 둘 다 같은 (user_id, catalog_id)를
+	// 넣다 부딪히므로, 사진을 바꿀 때처럼 재료 행을 잠가 차례로 바꾼다
+	@Transactional
+	public IngredientCatalogResponse changeMySettings(Long userId, Long catalogId,
+		IngredientCatalogMySettingsRequest request) {
+		IngredientCatalog catalog = lockUsableCatalog(userId, catalogId);
+		if (!catalog.isShared()) {
+			throw new BusinessException(ErrorCode.CATALOG_NOT_BASIC);
+		}
+		String emoji = request.emoji() == null || request.emoji().isBlank() ? null : request.emoji().strip();
+		Integer shelfLifeDays = request.shelfLifeDays();
+
+		IngredientUserSettingId id = new IngredientUserSettingId(userId, catalogId);
+		IngredientUserSetting mine = ingredientUserSettingRepository.findById(id).orElse(null);
+		if (emoji == null && shelfLifeDays == null) {
+			if (mine != null) {
+				ingredientUserSettingRepository.delete(mine);
+			}
+		} else if (mine == null) {
+			ingredientUserSettingRepository.save(
+				new IngredientUserSetting(userRepository.getReferenceById(userId), catalog, emoji, shelfLifeDays));
+		} else {
+			mine.change(emoji, shelfLifeDays);
+		}
+		return imageResponse(userId, catalog);
+	}
+
 	// 이미 즐겨찾기한 재료여도 오류 없이 같은 결과를 준다
 	@Transactional
 	public IngredientCatalogResponse addFavorite(Long userId, Long catalogId) {
@@ -129,7 +167,8 @@ public class IngredientCatalogService {
 		if (!ingredientFavoriteRepository.existsById(new IngredientFavoriteId(userId, catalogId))) {
 			ingredientFavoriteRepository.save(new IngredientFavorite(userRepository.getReferenceById(userId), catalog));
 		}
-		return IngredientCatalogResponse.from(catalog, true, ingredientImageLookupService.forCatalog(userId, catalog));
+		return IngredientCatalogResponse.from(catalog, true, ingredientImageLookupService.forCatalog(userId, catalog),
+			findMySetting(userId, catalog));
 	}
 
 	// 즐겨찾기하지 않은 재료여도 오류 없이 같은 결과를 준다
@@ -137,7 +176,8 @@ public class IngredientCatalogService {
 	public IngredientCatalogResponse removeFavorite(Long userId, Long catalogId) {
 		IngredientCatalog catalog = findUsableCatalog(userId, catalogId);
 		ingredientFavoriteRepository.deleteById(new IngredientFavoriteId(userId, catalogId));
-		return IngredientCatalogResponse.from(catalog, false, ingredientImageLookupService.forCatalog(userId, catalog));
+		return IngredientCatalogResponse.from(catalog, false, ingredientImageLookupService.forCatalog(userId, catalog),
+			findMySetting(userId, catalog));
 	}
 
 	// 사진을 바꿀 때마다 새 키를 만들어, 화면이 옛 주소로 받아 둔 사진을 오래 캐시해도 새 사진과 섞이지 않게 한다.
@@ -216,7 +256,11 @@ public class IngredientCatalogService {
 	private IngredientCatalogResponse imageResponse(Long userId, IngredientCatalog catalog) {
 		boolean favorite = ingredientFavoriteRepository.existsById(new IngredientFavoriteId(userId, catalog.getId()));
 		IngredientImageLookup images = ingredientImageLookupService.forCatalog(userId, catalog);
-		return IngredientCatalogResponse.from(catalog, favorite, images);
+		return IngredientCatalogResponse.from(catalog, favorite, images, findMySetting(userId, catalog));
+	}
+
+	private IngredientUserSetting findMySetting(Long userId, IngredientCatalog catalog) {
+		return ingredientUserSettingFinder.find(userId, catalog);
 	}
 
 	// 사진을 바꾸는 요청이 겹치면 둘 다 옛 사진을 지우고 새 사진을 넣어 연결 없는 사진이 남거나, 기본 재료에 처음 올리는 두 요청이

@@ -17,9 +17,11 @@ import com.bium.domain.fridge.service.FridgeAccessValidator;
 import com.bium.domain.ingredient.dto.FridgeItemResponse;
 import com.bium.domain.ingredient.entity.FridgeItem;
 import com.bium.domain.ingredient.entity.IngredientCatalog;
+import com.bium.domain.ingredient.entity.IngredientUserSetting;
 import com.bium.domain.ingredient.repository.FridgeItemRepository;
 import com.bium.domain.ingredient.repository.IngredientCatalogRepository;
 import com.bium.domain.ingredient.service.FridgeItemArranger;
+import com.bium.domain.ingredient.service.IngredientUserSettingFinder;
 import com.bium.domain.nutrition.service.NutritionPrefetcher;
 import com.bium.domain.shopping.dto.PurchasedItemCreateRequest;
 import com.bium.domain.shopping.dto.PurchasedItemListResponse;
@@ -49,6 +51,7 @@ public class PurchasedItemService {
 	private final FridgeItemRepository fridgeItemRepository;
 	private final FridgeItemArranger fridgeItemArranger;
 	private final IngredientImageLookupService ingredientImageLookupService;
+	private final IngredientUserSettingFinder ingredientUserSettingFinder;
 	private final ActivityLogService activityLogService;
 	private final NutritionPrefetcher nutritionPrefetcher;
 	private final Clock clock;
@@ -61,15 +64,17 @@ public class PurchasedItemService {
 			.orElseThrow(() -> new BusinessException(ErrorCode.CATALOG_NOT_FOUND));
 
 		LocalDate today = LocalDate.now(clock);
+		// 기본 재료에 내가 정한 이모지·기본 유통기한이 있으면 그 값으로 담는다
+		IngredientUserSetting mine = ingredientUserSettingFinder.find(userId, catalog);
 		PurchasedItem item = PurchasedItem.builder()
 			.fridge(fridgeRepository.getReferenceById(fridgeId))
 			.user(userRepository.getReferenceById(userId))
 			.catalog(catalog)
 			.name(catalog.getName())
-			.emoji(catalog.getEmoji())
+			.emoji(catalog.emojiFor(mine))
 			.storage(catalog.getDefaultStorage())
 			.purchasedAt(today)
-			.expiresAt(catalog.calculateExpiresAt(today))
+			.expiresAt(catalog.calculateExpiresAt(today, mine))
 			.source(PurchaseSource.MANUAL)
 			.build();
 		purchasedItemRepository.save(item);

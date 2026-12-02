@@ -119,9 +119,20 @@ public class IngredientCatalog {
 		this.imageKey = imageKey;
 	}
 
-	// 장 본 날부터 기본 유통기한만큼 더한 날을 유통기한으로 삼는다
-	public LocalDate calculateExpiresAt(LocalDate purchasedAt) {
-		return shelfLifeDays == null ? null : purchasedAt.plusDays(shelfLifeDays);
+	// 기본 재료에 사용자가 정한 이모지가 있으면 그 값을, 없으면 이 재료의 이모지를 쓴다. mine은 없으면 null이다
+	public String emojiFor(IngredientUserSetting mine) {
+		return mine != null && mine.getEmoji() != null ? mine.getEmoji() : emoji;
+	}
+
+	// 기본 재료에 사용자가 정한 기본 유통기한이 있으면 그 값을, 없으면 이 재료의 기본 유통기한을 쓴다
+	public Integer shelfLifeDaysFor(IngredientUserSetting mine) {
+		return mine != null && mine.getShelfLifeDays() != null ? mine.getShelfLifeDays() : shelfLifeDays;
+	}
+
+	// 장 본 날부터 기본 유통기한만큼 더한 날을 유통기한으로 삼는다. 기본 재료는 사용자가 정한 기본 유통기한을 먼저 쓴다
+	public LocalDate calculateExpiresAt(LocalDate purchasedAt, IngredientUserSetting mine) {
+		Integer days = shelfLifeDaysFor(mine);
+		return days == null ? null : purchasedAt.plusDays(days);
 	}
 
 }
