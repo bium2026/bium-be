@@ -26,6 +26,7 @@ import com.bium.domain.nutrition.service.NutritionPrefetcher;
 import com.bium.domain.shopping.dto.PurchasedItemCreateRequest;
 import com.bium.domain.shopping.dto.PurchasedItemListResponse;
 import com.bium.domain.shopping.dto.PurchasedItemMoveRequest;
+import com.bium.domain.shopping.dto.PurchasedItemUpdateRequest;
 import com.bium.domain.shopping.dto.PurchasedItemResponse;
 import com.bium.domain.ingredient.dto.IngredientImageLookup;
 import com.bium.domain.ingredient.service.IngredientImageLookupService;
@@ -135,19 +136,29 @@ public class PurchasedItemService {
 		return FridgeItemResponse.from(item, ingredientImageLookupService.forItem(userId, item));
 	}
 
+	// 냉장고에 넣기 전에 유통기한을 고친다. 냉장고 멤버면 누가 담았든 고칠 수 있고, 냉장고로 옮긴 장본 음식은 기록이라 고칠 수 없다
+	public PurchasedItemResponse update(Long userId, Long purchasedItemId, PurchasedItemUpdateRequest request) {
+		PurchasedItem item = lockAccessibleItem(userId, purchasedItemId);
+		item.changeExpiresAt(request.expiresAt());
+		return PurchasedItemResponse.from(item, ingredientImageLookupService.forCatalog(userId, item.getCatalog()));
+	}
+
 	// 잘못 담은 재료를 뺀다. 냉장고로 옮긴 장본 음식은 기록이라 뺄 수 없다
 	public void delete(Long userId, Long purchasedItemId) {
-		// 다른 냉장고의 장본 음식은 있는지도 알 수 없게 없는 장본 음식과 같은 오류를 준다
+		purchasedItemRepository.delete(lockAccessibleItem(userId, purchasedItemId));
+	}
+
+	// 다른 냉장고의 장본 음식은 있는지도 알 수 없게 없는 장본 음식과 같은 오류를 준다.
+	// 냉장고로 옮기는 요청과 같은 순서(냉장고 → 장본 음식)로 잠그고 다시 읽는다. 잠그지 않으면 그사이 다른 멤버가
+	// 냉장고로 옮긴 장본 음식까지 지우거나 고쳐서, 옮긴 기록이 사라지거나 옮긴 뒤의 값이 바뀐다
+	private PurchasedItem lockAccessibleItem(Long userId, Long purchasedItemId) {
 		Long fridgeId = purchasedItemRepository.findFridgeIdById(purchasedItemId)
 			.filter(id -> fridgeAccessValidator.isMember(id, userId))
 			.orElseThrow(() -> new BusinessException(ErrorCode.PURCHASED_ITEM_NOT_FOUND));
-		// 냉장고로 옮기는 요청과 같은 순서(냉장고 → 장본 음식)로 잠그고 다시 읽는다.
-		// 잠그지 않으면 그사이 다른 멤버가 냉장고로 옮긴 장본 음식까지 지워 옮긴 기록이 사라진다
 		fridgeRepository.findByIdForUpdate(fridgeId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.FRIDGE_NOT_FOUND));
-		PurchasedItem item = purchasedItemRepository.findByIdForUpdate(purchasedItemId)
+		return purchasedItemRepository.findByIdForUpdate(purchasedItemId)
 			.orElseThrow(() -> new BusinessException(ErrorCode.PURCHASED_ITEM_NOT_FOUND));
-		purchasedItemRepository.delete(item);
 	}
 
 }
