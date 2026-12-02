@@ -30,6 +30,7 @@ public enum ErrorCode {
 	FRIDGE_DOOR_FULL(HttpStatus.CONFLICT, "문칸에는 재료를 5개까지 넣을 수 있습니다."),
 	CATALOG_NOT_FOUND(HttpStatus.NOT_FOUND, "도감에서 재료를 찾을 수 없습니다."),
 	DUPLICATE_CATALOG_NAME(HttpStatus.CONFLICT, "이미 도감에 있는 재료입니다."),
+	CATALOG_NOT_BASIC(HttpStatus.BAD_REQUEST, "내가 추가한 재료는 재료 수정으로 고쳐 주세요."),
 	INVALID_INGREDIENT_IMAGE(HttpStatus.BAD_REQUEST, "JPG나 PNG 사진을 올려 주세요. 가로·세로는 4096px까지 올릴 수 있습니다."),
 	INGREDIENT_IMAGE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "재료 사진은 5MB까지 올릴 수 있습니다."),
 	INGREDIENT_IMAGE_NOT_FOUND(HttpStatus.NOT_FOUND, "사진을 찾을 수 없습니다."),

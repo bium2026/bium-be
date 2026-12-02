@@ -42,6 +42,7 @@ import com.bium.domain.fridge.entity.FridgeMember;
 import com.bium.domain.fridge.entity.MemberRole;
 import com.bium.domain.ingredient.entity.IngredientCatalog;
 import com.bium.domain.ingredient.entity.IngredientCategory;
+import com.bium.domain.ingredient.entity.IngredientUserSetting;
 import com.bium.domain.ingredient.entity.StorageType;
 import com.bium.domain.receipt.service.ReceiptScanService;
 import com.bium.domain.recipe.recommendation.RecommendationRateLimiter;
@@ -75,12 +76,13 @@ class ReceiptScanControllerTest {
 	@MockitoBean
 	private RecommendationRateLimiter rateLimiter;
 
+	private User me;
 	private Fridge fridge;
 	private String token;
 
 	@BeforeEach
 	void setUp() {
-		User me = em.merge(new User("me", "password", "강희"));
+		me = em.merge(new User("me", "password", "강희"));
 		fridge = em.merge(new Fridge("우리 냉장고"));
 		em.persist(new FridgeMember(fridge, me, MemberRole.OWNER));
 		token = jwtProvider.createAccessToken(me.getId());
@@ -119,6 +121,23 @@ class ReceiptScanControllerTest {
 			.andExpect(jsonPath("$.data.items[1].emoji").value("🥛"))
 			.andExpect(jsonPath("$.data.items[2].emoji").value(nullValue()))
 			.andExpect(jsonPath("$.data.items[3].emoji").value("🥟"));
+	}
+
+	@Test
+	void 기본_재료에_내가_정한_이모지가_있으면_도감_아이콘_대신_내_이모지를_쓴다() throws Exception {
+		IngredientCatalog tofu = IngredientCatalog.builder().name("두부").emoji("🧈").category(IngredientCategory.ETC)
+			.defaultStorage(StorageType.FRIDGE).shelfLifeDays(5).build();
+		em.persist(tofu);
+		em.persist(new IngredientUserSetting(me, tofu, "🍥", null));
+		givenClaudeAnswers("""
+			{"isReceipt": true, "items": [
+			  {"receiptText": "풀무원 두부", "name": "두부", "emoji": "⬜", "storage": "FRIDGE", "shelfLifeDays": 5}
+			]}
+			""");
+
+		scan()
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.items[0].emoji").value("🍥"));
 	}
 
 	@Test

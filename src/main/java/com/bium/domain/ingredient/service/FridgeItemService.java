@@ -60,6 +60,7 @@ public class FridgeItemService {
 	private final ActivityLogService activityLogService;
 	private final NutritionPrefetcher nutritionPrefetcher;
 	private final IngredientImageLookupService ingredientImageLookupService;
+	private final IngredientUserSettingFinder ingredientUserSettingFinder;
 	private final Clock clock;
 	private final EntityManager entityManager;
 
@@ -84,7 +85,8 @@ public class FridgeItemService {
 			.section(SectionType.CENTER)
 			.sortOrder(nextCenterSortOrder(fridgeId, request.storage()))
 			.purchasedAt(today)
-			.expiresAt(catalog.calculateExpiresAt(today))
+			// 기본 재료에 내가 정한 기본 유통기한이 있으면 그 값으로 계산한다
+			.expiresAt(catalog.calculateExpiresAt(today, ingredientUserSettingFinder.find(userId, catalog)))
 			.purchaseCycleDays(catalog.purchaseCycleDaysOrDefault())
 			.createdBy(userRepository.getReferenceById(userId))
 			.build();
