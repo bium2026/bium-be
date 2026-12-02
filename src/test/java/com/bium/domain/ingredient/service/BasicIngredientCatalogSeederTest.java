@@ -9,6 +9,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -89,6 +91,30 @@ class BasicIngredientCatalogSeederTest {
 		// 구매 주기 말고는 그대로 둔다
 		assertThat(existingOnion.getDefaultStorage()).isEqualTo(StorageType.ROOM);
 		assertThat(existingOnion.getShelfLifeDays()).isEqualTo(30);
+	}
+
+	@Test
+	void 이미_있는_기본_재료의_이모지를_파일_값으로_맞춘다() {
+		IngredientCatalog existingRadish = IngredientCatalog.builder()
+			.name("무").emoji("🥬").category(IngredientCategory.VEGETABLE).defaultStorage(StorageType.FRIDGE)
+			.shelfLifeDays(14).purchaseCycleDays(14).build();
+		given(ingredientCatalogRepository.findAllByOwnerIsNullOrderByIdAsc()).willReturn(List.of(existingRadish));
+
+		SeedResult result = seeder.seed(List.of(
+			new BasicIngredient("무", "⚪", IngredientCategory.VEGETABLE, StorageType.FRIDGE, 14, 14)));
+
+		assertThat(result).isEqualTo(new SeedResult(0, 1));
+		assertThat(savedCatalogs()).containsExactly(existingRadish);
+		assertThat(existingRadish.getEmoji()).isEqualTo("⚪");
+		assertThat(existingRadish.getPurchaseCycleDays()).isEqualTo(14);
+	}
+
+	@Test
+	void 무_배추_양배추_상추는_이모지가_서로_다르다() {
+		Map<String, String> emojiByName = seeder.readBasicIngredients().stream()
+			.collect(Collectors.toMap(BasicIngredient::name, BasicIngredient::emoji));
+
+		assertThat(List.of("무", "배추", "양배추", "상추")).extracting(emojiByName::get).doesNotHaveDuplicates();
 	}
 
 	@Test

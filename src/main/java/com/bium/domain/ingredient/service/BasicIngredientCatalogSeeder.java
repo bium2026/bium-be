@@ -31,8 +31,9 @@ import lombok.extern.slf4j.Slf4j;
  * 자주 쓰는 재료(resources/catalog/basic-ingredients.tsv)를 서버를 켤 때 공용 도감(owner_id NULL)에 넣어 둔다.
  * 사용자가 도감에 재료를 하나씩 추가하지 않아도 바로 냉장고에 넣을 수 있게 하려는 것이다.
  * 공용 도감에 없는 이름만 넣어서 서버를 다시 켜도 같은 재료가 늘지 않는다.
- * 이미 있는 기본 재료는 구매 주기만 파일 값으로 맞추고 나머지는 바꾸지 않는다. 구매 주기는 나중에 추가한 칸이라,
- * 그 전에 넣어 둔 기본 재료가 비어 있으면 한 번만 산 재료가 장보기 달력에 나오지 않는다.
+ * 이미 있는 기본 재료는 구매 주기와 이모지만 파일 값으로 맞추고 나머지는 바꾸지 않는다. 구매 주기는 나중에 추가한 칸이라,
+ * 그 전에 넣어 둔 기본 재료가 비어 있으면 한 번만 산 재료가 장보기 달력에 나오지 않는다. 이모지는 겹치던 것을 나중에 나눴다.
+ * 사용자가 정한 이모지(IngredientUserSetting)는 따로 저장되므로 여기서 맞춰도 바뀌지 않는다.
  */
 @Slf4j
 @Component
@@ -54,7 +55,7 @@ public class BasicIngredientCatalogSeeder implements ApplicationRunner {
 				log.info("기본 재료 {}개를 공용 도감에 넣었습니다.", result.added());
 			}
 			if (result.updated() > 0) {
-				log.info("기본 재료 {}개의 구매 주기를 맞췄습니다.", result.updated());
+				log.info("기본 재료 {}개의 구매 주기·이모지를 맞췄습니다.", result.updated());
 			}
 		} catch (DataAccessException | UncheckedIOException | IllegalArgumentException | IllegalStateException exception) {
 			// 기본 재료가 없어도 사용자가 직접 추가한 재료는 쓸 수 있으므로 서버는 켠다
@@ -62,7 +63,7 @@ public class BasicIngredientCatalogSeeder implements ApplicationRunner {
 		}
 	}
 
-	// 넣은 재료 수와 구매 주기를 맞춘 재료 수를 돌려준다. saveAll 한 번으로 저장해서, 중간에 실패하면 하나도 바꾸지 않는다
+	// 넣은 재료 수와 구매 주기·이모지를 맞춘 재료 수를 돌려준다. saveAll 한 번으로 저장해서, 중간에 실패하면 하나도 바꾸지 않는다
 	SeedResult seed(List<BasicIngredient> ingredients) {
 		Map<String, IngredientCatalog> existing = ingredientCatalogRepository.findAllByOwnerIsNullOrderByIdAsc().stream()
 			.collect(Collectors.toMap(IngredientCatalog::getName, Function.identity()));
@@ -72,8 +73,10 @@ public class BasicIngredientCatalogSeeder implements ApplicationRunner {
 			IngredientCatalog catalog = existing.get(ingredient.name());
 			if (catalog == null) {
 				added.add(ingredient.toCatalog());
-			} else if (!Objects.equals(catalog.getPurchaseCycleDays(), ingredient.purchaseCycleDays())) {
+			} else if (!Objects.equals(catalog.getPurchaseCycleDays(), ingredient.purchaseCycleDays())
+				|| !Objects.equals(catalog.getEmoji(), ingredient.emoji())) {
 				catalog.changePurchaseCycleDays(ingredient.purchaseCycleDays());
+				catalog.changeEmoji(ingredient.emoji());
 				updated.add(catalog);
 			}
 		}

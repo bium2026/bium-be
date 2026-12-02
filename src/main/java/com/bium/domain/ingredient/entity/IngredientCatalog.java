@@ -106,6 +106,10 @@ public class IngredientCatalog {
 		this.purchaseCycleDays = purchaseCycleDays;
 	}
 
+	public void changeEmoji(String emoji) {
+		this.emoji = emoji;
+	}
+
 	// 냉장고 재료로 복사하거나 장보기 달력을 계산할 때 쓰는 구매 주기(일). 정하지 않았으면 카테고리 기본값이고,
 	// 카테고리도 없으면 null이다
 	public Integer purchaseCycleDaysOrDefault() {
