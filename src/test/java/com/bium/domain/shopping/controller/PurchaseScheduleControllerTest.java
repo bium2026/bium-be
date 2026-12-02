@@ -26,6 +26,9 @@ import com.bium.domain.ingredient.entity.FridgeItem;
 import com.bium.domain.ingredient.entity.IngredientCatalog;
 import com.bium.domain.ingredient.entity.SectionType;
 import com.bium.domain.ingredient.entity.StorageType;
+import com.bium.domain.recipe.entity.CookingLog;
+import com.bium.domain.recipe.entity.CookingLogItem;
+import com.bium.domain.recipe.entity.Recipe;
 import com.bium.domain.user.entity.User;
 
 import jakarta.persistence.EntityManager;
@@ -130,6 +133,55 @@ class PurchaseScheduleControllerTest {
 			.andExpect(jsonPath("$.data.items[0].purchaseCount").value(2))
 			.andExpect(jsonPath("$.data.items[0].cycleDays").value(7))
 			.andExpect(jsonPath("$.data.items[0].nextPurchaseDate").value("2026-11-15"));
+	}
+
+	@Test
+	void 넣은_날_바로_지운_재료는_잘못_넣은_것으로_보고_세지_않는다() throws Exception {
+		saveItem(fridge, "대파", null, 7, "2026-11-30", null);
+		FridgeItem mistake = saveItem(fridge, "대파", null, 7, "2026-12-02", null);
+		em.flush();
+		// 자정 무렵에 돌려도 같은 날이 되게 넣은 시각 그대로 지운다
+		mistake.delete(mistake.getCreatedAt());
+
+		getSchedule(fridge.getId(), memberToken)
+			.andExpect(jsonPath("$.data.items[0].lastPurchasedAt").value("2026-11-30"))
+			.andExpect(jsonPath("$.data.items[0].purchaseCount").value(1))
+			.andExpect(jsonPath("$.data.items[0].cycleDays").value(7))
+			.andExpect(jsonPath("$.data.items[0].nextPurchaseDate").value("2026-12-07"));
+	}
+
+	@Test
+	void 넣은_날_요리로_다_쓴_재료는_구매_기록으로_센다() throws Exception {
+		saveItem(fridge, "두부", null, null, "2026-11-01", null);
+		FridgeItem cooked = saveItem(fridge, "두부", null, null, "2026-11-08", null);
+		em.flush();
+		Recipe recipe = em.merge(Recipe.builder().fridge(fridge).title("두부조림").build());
+		CookingLog cookingLog = em.merge(new CookingLog(fridge, recipe, member));
+		BigDecimal used = cooked.use(null, cooked.getCreatedAt());
+		em.persist(new CookingLogItem(cookingLog, cooked, BigDecimal.ONE, used, true));
+
+		getSchedule(fridge.getId(), memberToken)
+			.andExpect(jsonPath("$.data.items[0].purchaseCount").value(2))
+			.andExpect(jsonPath("$.data.items[0].cycleDays").value(7))
+			.andExpect(jsonPath("$.data.items[0].nextPurchaseDate").value("2026-11-15"));
+	}
+
+	@Test
+	void 요리를_되돌린_뒤_넣은_날_지운_재료는_세지_않는다() throws Exception {
+		saveItem(fridge, "두부", null, 7, "2026-11-01", null);
+		FridgeItem item = saveItem(fridge, "두부", null, 7, "2026-11-08", null);
+		em.flush();
+		Recipe recipe = em.merge(Recipe.builder().fridge(fridge).title("두부조림").build());
+		CookingLog cookingLog = em.merge(new CookingLog(fridge, recipe, member));
+		BigDecimal used = item.use(null, item.getCreatedAt());
+		em.persist(new CookingLogItem(cookingLog, item, BigDecimal.ONE, used, true));
+		item.restore(used, true);
+		cookingLog.undo(item.getCreatedAt());
+		item.delete(item.getCreatedAt());
+
+		getSchedule(fridge.getId(), memberToken)
+			.andExpect(jsonPath("$.data.items[0].lastPurchasedAt").value("2026-11-01"))
+			.andExpect(jsonPath("$.data.items[0].purchaseCount").value(1));
 	}
 
 	@Test
