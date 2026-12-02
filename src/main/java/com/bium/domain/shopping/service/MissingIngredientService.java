@@ -40,6 +40,7 @@ public class MissingIngredientService {
 	private final FridgeRepository fridgeRepository;
 	private final UserRepository userRepository;
 	private final MarketPriceService marketPriceService;
+	private final ShoppingItemCategoryResolver categoryResolver;
 
 	// 고른 재료 중 하나라도 이 레시피의 재료가 아니거나 기본 양념이면 아무것도 담지 않는다
 	public ShoppingListItemListResponse add(Long userId, Long recipeId, MissingIngredientAddRequest request) {
@@ -76,7 +77,8 @@ public class MissingIngredientService {
 				.build())
 			.toList();
 		shoppingListItemRepository.saveAll(items);
-		return ShoppingListItemListResponse.of(items, marketPriceService.findByItemNames(names));
+		return ShoppingListItemListResponse.of(items, marketPriceService.findByItemNames(names),
+			categoryResolver.forUser(userId)::of);
 	}
 
 }

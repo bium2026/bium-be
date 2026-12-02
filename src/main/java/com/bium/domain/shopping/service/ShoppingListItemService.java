@@ -35,6 +35,7 @@ public class ShoppingListItemService {
 	private final UserRepository userRepository;
 	private final FridgeAccessValidator fridgeAccessValidator;
 	private final MarketPriceService marketPriceService;
+	private final ShoppingItemCategoryResolver categoryResolver;
 
 	// 사용자가 직접 담는 것이라 같은 이름이 이미 담겨 있어도 막지 않는다
 	public ShoppingListItemResponse create(Long userId, Long fridgeId, ShoppingListItemCreateRequest request) {
@@ -45,7 +46,7 @@ public class ShoppingListItemService {
 			.name(request.name())
 			.build();
 		shoppingListItemRepository.save(item);
-		return toResponse(item);
+		return toResponse(userId, item);
 	}
 
 	// 다음 구매 날짜 달력에서 고른 날의 재료처럼 여러 재료를 담는다. 새로 담은 항목만 돌려준다.
@@ -69,7 +70,7 @@ public class ShoppingListItemService {
 		}
 		shoppingListItemRepository.saveAll(items);
 		return ShoppingListItemListResponse.of(items, marketPriceService.findByItemNames(
-			items.stream().map(ShoppingListItem::getName).collect(Collectors.toSet())));
+			items.stream().map(ShoppingListItem::getName).collect(Collectors.toSet())), categoryResolver.forUser(userId)::of);
 	}
 
 	// 냉장고 멤버가 함께 쓰는 목록이라 누가 담았는지와 상관없이 같은 목록을 준다
@@ -78,20 +79,20 @@ public class ShoppingListItemService {
 		fridgeAccessValidator.validateMember(fridgeId, userId);
 		List<ShoppingListItem> items = shoppingListItemRepository.findAllWithRecipeByFridgeId(fridgeId);
 		return ShoppingListItemListResponse.of(items, marketPriceService.findByItemNames(
-			items.stream().map(ShoppingListItem::getName).collect(Collectors.toSet())));
+			items.stream().map(ShoppingListItem::getName).collect(Collectors.toSet())), categoryResolver.forUser(userId)::of);
 	}
 
 	public ShoppingListItemResponse check(Long userId, Long itemId, ShoppingListItemCheckRequest request) {
 		ShoppingListItem item = findAccessibleItem(userId, itemId);
 		item.check(request.checked());
-		return toResponse(item);
+		return toResponse(userId, item);
 	}
 
 	// 담을 때처럼 같은 이름이 목록에 있어도 막지 않는다. 시세는 바꾼 이름으로 다시 찾는다
 	public ShoppingListItemResponse rename(Long userId, Long itemId, ShoppingListItemRenameRequest request) {
 		ShoppingListItem item = findAccessibleItem(userId, itemId);
 		item.rename(request.name());
-		return toResponse(item);
+		return toResponse(userId, item);
 	}
 
 	public void delete(Long userId, Long itemId) {
@@ -104,9 +105,10 @@ public class ShoppingListItemService {
 		shoppingListItemRepository.deleteCheckedByFridgeId(fridgeId);
 	}
 
-	private ShoppingListItemResponse toResponse(ShoppingListItem item) {
+	private ShoppingListItemResponse toResponse(Long userId, ShoppingListItem item) {
 		return ShoppingListItemResponse.of(item,
-			marketPriceService.findByItemNames(List.of(item.getName())).get(item.getName()));
+			marketPriceService.findByItemNames(List.of(item.getName())).get(item.getName()),
+			categoryResolver.forUser(userId).of(item));
 	}
 
 	private static String compact(String name) {
