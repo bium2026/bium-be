@@ -80,6 +80,19 @@ class ReceiptItemParserTest {
 	}
 
 	@Test
+	void 이모지_한_개가_아닌_아이콘은_비운다() {
+		List<ReceiptScanResponse.Item> items = parser.parse("""
+			{"isReceipt": true, "items": [
+			  {"receiptText": "우유", "name": "우유", "emoji": "🥛🥛", "storage": "FRIDGE", "shelfLifeDays": 10},
+			  {"receiptText": "두부", "name": "두부", "emoji": "AB", "storage": "FRIDGE", "shelfLifeDays": 5},
+			  {"receiptText": "요리", "name": "요리", "emoji": "🧑‍🍳", "storage": "ROOM", "shelfLifeDays": 5}
+			]}
+			""", TODAY);
+
+		assertThat(items).extracting(ReceiptScanResponse.Item::emoji).containsExactly(null, null, "🧑‍🍳");
+	}
+
+	@Test
 	void 영수증이지만_식재료가_없으면_빈_목록을_돌려준다() {
 		assertThat(parser.parse("{\"isReceipt\": true, \"items\": []}", TODAY)).isEmpty();
 	}

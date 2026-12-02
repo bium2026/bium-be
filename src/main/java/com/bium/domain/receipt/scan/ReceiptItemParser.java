@@ -12,6 +12,7 @@ import com.bium.domain.ingredient.entity.StorageType;
 import com.bium.domain.receipt.dto.ReceiptScanResponse;
 import com.bium.global.exception.BusinessException;
 import com.bium.global.exception.ErrorCode;
+import com.bium.global.util.TextPatterns;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,6 +42,8 @@ public class ReceiptItemParser {
 	private static final Pattern EMOJI_CONTROL_CHARACTER = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]+");
 	// 맞는 이모지가 없는 재료(두부 등)에 모델이 ⬜·■ 같은 도형을 넣는 일이 있다. 도형·상자 문자만으로 된 값은 아이콘으로 쓰지 않는다
 	private static final Pattern SHAPE_ONLY_EMOJI = Pattern.compile("[\\x{2500}-\\x{25FF}\\x{2B00}-\\x{2BFF}\\x{FFFD}\\x{FE0E}\\x{FE0F}]+");
+
+	private static final Pattern SINGLE_EMOJI = Pattern.compile(TextPatterns.SINGLE_EMOJI);
 
 	private final ObjectMapper objectMapper;
 
@@ -116,7 +119,9 @@ public class ReceiptItemParser {
 			return null;
 		}
 		String emoji = EMOJI_CONTROL_CHARACTER.matcher(node.stringValue()).replaceAll("").strip();
-		if (emoji.isEmpty() || emoji.length() > MAX_EMOJI_LENGTH || SHAPE_ONLY_EMOJI.matcher(emoji).matches()) {
+		// 인식 결과를 그대로 재료 일괄 추가 API에 보내므로 그 API와 같이 이모지 한 개만 아이콘으로 쓴다
+		if (emoji.isEmpty() || emoji.length() > MAX_EMOJI_LENGTH || SHAPE_ONLY_EMOJI.matcher(emoji).matches()
+			|| !SINGLE_EMOJI.matcher(emoji).matches()) {
 			return null;
 		}
 		return emoji;

@@ -3,6 +3,7 @@ package com.bium.domain.ingredient.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -47,12 +48,13 @@ class FridgeItemControllerTest {
 	private JwtProvider jwtProvider;
 
 	private String memberToken;
+	private Fridge fridge;
 	private FridgeItem tofu;
 
 	@BeforeEach
 	void setUp() {
 		User member = em.merge(new User("member", "password", "멤버"));
-		Fridge fridge = em.merge(new Fridge("우리 냉장고"));
+		fridge = em.merge(new Fridge("우리 냉장고"));
 		em.persist(new FridgeMember(fridge, member, MemberRole.MEMBER));
 		memberToken = jwtProvider.createAccessToken(member.getId());
 		tofu = FridgeItem.builder()
@@ -258,6 +260,31 @@ class FridgeItemControllerTest {
 			.andExpect(status().isUnauthorized());
 		mockMvc.perform(delete("/api/fridge-items/{itemId}", tofu.getId()).param("version", "0"))
 			.andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void 한꺼번에_넣을_때도_아이콘이_이모지_한_개가_아니면_400을_반환하고_비우면_아이콘_없이_넣는다() throws Exception {
+		addAll("[{\"name\": \"우유\", \"emoji\": \"AB\", \"storage\": \"FRIDGE\"}]")
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+			.andExpect(jsonPath("$.error.message").value("아이콘은 이모지 한 개로 넣어 주세요."));
+		addAll("[{\"name\": \"우유\", \"emoji\": \"🥛🥛\", \"storage\": \"FRIDGE\"}]")
+			.andExpect(status().isBadRequest());
+
+		addAll("[{\"name\": \"우유\", \"emoji\": \"🥛\", \"storage\": \"FRIDGE\"},"
+			+ " {\"name\": \"요리사\", \"emoji\": \"🧑‍🍳\", \"storage\": \"FRIDGE\"},"
+			+ " {\"name\": \"두유\", \"emoji\": \"\", \"storage\": \"FRIDGE\"}]")
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.data.items[0].emoji").value("🥛"))
+			.andExpect(jsonPath("$.data.items[1].emoji").value("🧑‍🍳"))
+			.andExpect(jsonPath("$.data.items[2].emoji").value(nullValue()));
+	}
+
+	private ResultActions addAll(String items) throws Exception {
+		return mockMvc.perform(post("/api/fridges/{fridgeId}/items/bulk", fridge.getId())
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"items\": " + items + "}"));
 	}
 
 	private ResultActions update(Long itemId, String token, String body) throws Exception {
