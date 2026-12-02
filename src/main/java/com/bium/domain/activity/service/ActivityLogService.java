@@ -17,6 +17,8 @@ import com.bium.domain.activity.repository.ActivityLogRepository;
 import com.bium.domain.fridge.repository.FridgeRepository;
 import com.bium.domain.fridge.service.FridgeAccessValidator;
 import com.bium.domain.ingredient.entity.FridgeItem;
+import com.bium.domain.ingredient.entity.SectionType;
+import com.bium.domain.ingredient.entity.StorageType;
 import com.bium.domain.recipe.entity.CookingLog;
 import com.bium.domain.user.repository.UserRepository;
 import com.bium.global.exception.BusinessException;
@@ -50,6 +52,22 @@ public class ActivityLogService {
 			.fridgeItem(item)
 			.itemName(item.getName())
 			.action(action)
+			.build());
+	}
+
+	// 재료를 다른 칸으로 옮긴 기록을 옮기기 전 위치와 함께 남긴다. 옮긴 뒤 위치는 지금 재료의 위치다
+	@Transactional(propagation = Propagation.MANDATORY)
+	public void recordMove(Long userId, FridgeItem item, StorageType fromStorage, SectionType fromSection) {
+		activityLogRepository.save(ActivityLog.builder()
+			.fridge(item.getFridge())
+			.user(userRepository.getReferenceById(userId))
+			.fridgeItem(item)
+			.itemName(item.getName())
+			.action(ActivityAction.MOVE)
+			.fromStorage(fromStorage)
+			.fromSection(fromSection)
+			.toStorage(item.getStorage())
+			.toSection(item.getSection())
 			.build());
 	}
 

@@ -164,12 +164,14 @@ public class FridgeItemService {
 		FridgeItem item = lockAccessibleItem(userId, itemId);
 		validateVersion(item, request.version());
 
-		boolean sectionChanged = item.getStorage() != request.storage() || item.getSection() != request.section();
+		StorageType fromStorage = item.getStorage();
+		SectionType fromSection = item.getSection();
+		boolean sectionChanged = fromStorage != request.storage() || fromSection != request.section();
 		fridgeItemArranger.place(item, request.storage(), request.section(), request.index());
 		// 올라간 버전을 응답에 담으려고 바로 저장한다
 		fridgeItemRepository.flush();
 		if (sectionChanged) {
-			activityLogService.recordItem(userId, item, ActivityAction.MOVE);
+			activityLogService.recordMove(userId, item, fromStorage, fromSection);
 		}
 		return FridgeItemResponse.from(item, ingredientImageLookupService.forItem(userId, item));
 	}

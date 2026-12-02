@@ -257,6 +257,10 @@ Table activity_logs {
   item_name       varchar(50) [note: '재료 삭제 후에도 보이도록 스냅샷']
   action          varchar(20) [note: 'ADD/UPDATE/MOVE/DELETE/DEDUCT/RESTORE/JOIN/LEAVE/REMOVE/TRANSFER_OWNER']
   detail          json
+  from_storage    varchar(20) [null, note: '재료를 옮긴 기록(MOVE)이면 옮기기 전 보관 위치(FRIDGE/FREEZER/ROOM). 다른 기록과 이 칸을 만들기 전 기록은 null']
+  from_section    varchar(20) [null, note: 'MOVE면 옮기기 전 칸(CENTER/LEFT_DOOR/RIGHT_DOOR)']
+  to_storage      varchar(20) [null, note: 'MOVE면 옮긴 뒤 보관 위치']
+  to_section      varchar(20) [null, note: 'MOVE면 옮긴 뒤 칸']
   created_at      datetime
   indexes { (fridge_id, created_at) }
 }
