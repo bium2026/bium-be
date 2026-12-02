@@ -8,6 +8,8 @@ import org.hibernate.type.SqlTypes;
 
 import com.bium.domain.fridge.entity.Fridge;
 import com.bium.domain.ingredient.entity.FridgeItem;
+import com.bium.domain.ingredient.entity.SectionType;
+import com.bium.domain.ingredient.entity.StorageType;
 import com.bium.domain.recipe.entity.CookingLog;
 import com.bium.domain.user.entity.User;
 
@@ -72,12 +74,34 @@ public class ActivityLog {
 	@Column(columnDefinition = "json")
 	private String detail;
 
+	// 재료를 옮긴 기록(MOVE)이면 옮기기 전과 후의 보관 위치·칸을 남긴다. 다른 기록과 이 칸을 만들기 전에 남은 기록은 null이다
+	@Enumerated(EnumType.STRING)
+	@JdbcTypeCode(SqlTypes.VARCHAR)
+	@Column(length = 20)
+	private StorageType fromStorage;
+
+	@Enumerated(EnumType.STRING)
+	@JdbcTypeCode(SqlTypes.VARCHAR)
+	@Column(length = 20)
+	private SectionType fromSection;
+
+	@Enumerated(EnumType.STRING)
+	@JdbcTypeCode(SqlTypes.VARCHAR)
+	@Column(length = 20)
+	private StorageType toStorage;
+
+	@Enumerated(EnumType.STRING)
+	@JdbcTypeCode(SqlTypes.VARCHAR)
+	@Column(length = 20)
+	private SectionType toSection;
+
 	@CreationTimestamp
 	private LocalDateTime createdAt;
 
 	@Builder
 	public ActivityLog(Fridge fridge, User user, FridgeItem fridgeItem, CookingLog cookingLog, String itemName,
-		ActivityAction action, String detail, User targetUser) {
+		ActivityAction action, String detail, User targetUser, StorageType fromStorage, SectionType fromSection,
+		StorageType toStorage, SectionType toSection) {
 		this.fridge = fridge;
 		this.user = user;
 		this.fridgeItem = fridgeItem;
@@ -86,6 +110,10 @@ public class ActivityLog {
 		this.action = action;
 		this.detail = detail;
 		this.targetUser = targetUser;
+		this.fromStorage = fromStorage;
+		this.fromSection = fromSection;
+		this.toStorage = toStorage;
+		this.toSection = toSection;
 	}
 
 }

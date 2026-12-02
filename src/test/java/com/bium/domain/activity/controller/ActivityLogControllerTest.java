@@ -1,9 +1,11 @@
 package com.bium.domain.activity.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -259,6 +261,42 @@ class ActivityLogControllerTest {
 	}
 
 	@Test
+	void 재료를_옮긴_기록에는_옮기기_전과_후의_위치를_돌려준다() throws Exception {
+		FridgeItem tofu = persistTofu();
+		changePosition(tofu, "FREEZER", "CENTER", 0)
+			.andExpect(status().isOk());
+		// 보관 위치는 같고 칸만 바뀌어도 옮긴 기록이다
+		changePosition(tofu, "FREEZER", "LEFT_DOOR", 1)
+			.andExpect(status().isOk());
+
+		getActivities(memberToken)
+			.andExpect(jsonPath("$.data.activities.length()").value(2))
+			.andExpect(jsonPath("$.data.activities[0].action").value("MOVE"))
+			.andExpect(jsonPath("$.data.activities[0].fromStorage").value("FREEZER"))
+			.andExpect(jsonPath("$.data.activities[0].fromSection").value("CENTER"))
+			.andExpect(jsonPath("$.data.activities[0].toStorage").value("FREEZER"))
+			.andExpect(jsonPath("$.data.activities[0].toSection").value("LEFT_DOOR"))
+			.andExpect(jsonPath("$.data.activities[1].action").value("MOVE"))
+			.andExpect(jsonPath("$.data.activities[1].fromStorage").value("FRIDGE"))
+			.andExpect(jsonPath("$.data.activities[1].fromSection").value("CENTER"))
+			.andExpect(jsonPath("$.data.activities[1].toStorage").value("FREEZER"))
+			.andExpect(jsonPath("$.data.activities[1].toSection").value("CENTER"));
+	}
+
+	@Test
+	void 위치를_남기기_전의_옮긴_기록과_다른_기록은_위치가_비어_있다() throws Exception {
+		persistLog("두부", ActivityAction.MOVE, null);
+		persistLog("우유", ActivityAction.ADD, null);
+
+		getActivities(memberToken)
+			.andExpect(jsonPath("$.data.activities.length()").value(2))
+			.andExpect(jsonPath("$.data.activities[*].fromStorage").value(everyItem(nullValue())))
+			.andExpect(jsonPath("$.data.activities[*].fromSection").value(everyItem(nullValue())))
+			.andExpect(jsonPath("$.data.activities[*].toStorage").value(everyItem(nullValue())))
+			.andExpect(jsonPath("$.data.activities[*].toSection").value(everyItem(nullValue())));
+	}
+
+	@Test
 	void 요리와_상관없는_기록은_요리_정보가_비어_있다() throws Exception {
 		FridgeItem tofu = persistItem("두부");
 		mockMvc.perform(delete("/api/fridge-items/{itemId}", tofu.getId())
@@ -429,6 +467,15 @@ class ActivityLogControllerTest {
 			.action(action)
 			.cookingLog(cookingLog)
 			.build());
+	}
+
+	private ResultActions changePosition(FridgeItem item, String storage, String section, int version)
+		throws Exception {
+		return mockMvc.perform(patch("/api/fridge-items/{itemId}/position", item.getId())
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"storage\": \"" + storage + "\", \"section\": \"" + section + "\", \"index\": 0"
+				+ ", \"version\": " + version + "}"));
 	}
 
 	private ResultActions addAll(String items) throws Exception {
