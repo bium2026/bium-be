@@ -89,7 +89,7 @@ public class PurchasedItemService {
 		return new PurchasedItemListResponse(items);
 	}
 
-	// 끌어다 놓은 냉장고 칸의 원하는 위치에 같은 이름·아이콘·유통기한으로 재료를 만든다
+	// 끌어다 놓은 냉장고 칸의 원하는 위치에 같은 이름·아이콘·유통기한으로 재료를 만든다. 유통기한은 옮기며 다시 정할 수 있다
 	public FridgeItemResponse moveToFridge(Long userId, Long purchasedItemId, PurchasedItemMoveRequest request) {
 		// 냉장고 재료를 옮기는 요청과 같은 순서(냉장고 → 장본 음식 → 칸의 재료)로 잠가야 교착 상태가 생기지 않는다.
 		// 잠그며 다시 읽어 그사이 다른 멤버가 먼저 옮겼는지 확인한다
@@ -117,7 +117,7 @@ public class PurchasedItemService {
 			.section(request.section())
 			.sortOrder(0)
 			.purchasedAt(purchasedItem.getPurchasedAt())
-			.expiresAt(purchasedItem.getExpiresAt())
+			.expiresAt(request.expiresAt() == null ? purchasedItem.getExpiresAt() : request.expiresAt())
 			.purchaseCycleDays(catalog == null ? null : catalog.purchaseCycleDaysOrDefault())
 			.createdBy(userRepository.getReferenceById(userId))
 			.build();

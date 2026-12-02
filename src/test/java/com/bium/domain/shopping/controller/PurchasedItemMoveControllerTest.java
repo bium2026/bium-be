@@ -104,6 +104,37 @@ class PurchasedItemMoveControllerTest {
 	}
 
 	@Test
+	void 옮기며_보낸_유통기한으로_넣는다() throws Exception {
+		LocalDate expiresAt = LocalDate.now().plusDays(10);
+
+		moveWithExpiresAt(tofu, "\"" + expiresAt + "\"")
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.data.expiresAt").value(expiresAt.toString()));
+	}
+
+	@Test
+	void 오늘은_유통기한으로_받고_null이면_장본_음식의_유통기한을_쓴다() throws Exception {
+		PurchasedItem milk = purchasedItem("우유");
+
+		moveWithExpiresAt(tofu, "\"" + LocalDate.now() + "\"")
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.data.expiresAt").value(LocalDate.now().toString()));
+		moveWithExpiresAt(milk, "null")
+			.andExpect(status().isCreated())
+			.andExpect(jsonPath("$.data.expiresAt").value("2026-11-03"));
+	}
+
+	@Test
+	void 오늘_이전_유통기한은_400을_반환하고_넣지_않는다() throws Exception {
+		moveWithExpiresAt(tofu, "\"" + LocalDate.now().minusDays(1) + "\"")
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.error.code").value("INVALID_INPUT"))
+			.andExpect(jsonPath("$.error.message").value("유통기한은 오늘부터 정할 수 있습니다."));
+
+		assertThat(countFridgeItems()).isZero();
+	}
+
+	@Test
 	void 옮긴_장본_음식은_목록에서_빠지고_다시_옮길_수_없다() throws Exception {
 		move(tofu, memberToken, "FRIDGE", "CENTER", 0)
 			.andExpect(status().isCreated());
@@ -167,6 +198,27 @@ class PurchasedItemMoveControllerTest {
 
 	private long countFridgeItems() {
 		return em.createQuery("select count(i) from FridgeItem i", Long.class).getSingleResult();
+	}
+
+	private ResultActions moveWithExpiresAt(PurchasedItem item, String expiresAt) throws Exception {
+		return mockMvc.perform(post("/api/purchased-items/{purchasedItemId}/move", item.getId())
+			.header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"storage\": \"FRIDGE\", \"section\": \"CENTER\", \"index\": 0, \"expiresAt\": " + expiresAt + "}"));
+	}
+
+	private PurchasedItem purchasedItem(String name) {
+		PurchasedItem item = PurchasedItem.builder()
+			.fridge(fridge)
+			.user(member)
+			.name(name)
+			.storage(StorageType.FRIDGE)
+			.purchasedAt(LocalDate.of(2026, 10, 27))
+			.expiresAt(LocalDate.of(2026, 11, 3))
+			.source(PurchaseSource.MANUAL)
+			.build();
+		em.persist(item);
+		return item;
 	}
 
 	private ResultActions move(PurchasedItem item, String token, String storage, String section, int index)

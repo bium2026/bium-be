@@ -74,7 +74,7 @@ class PurchasedItemDeleteConcurrencyTest {
 
 	@Test
 	void 옮기는_사이에_빼면_옮긴_기록을_지우지_않고_장본_음식이_없다고_알린다() throws Exception {
-		PurchasedItemMoveRequest request = new PurchasedItemMoveRequest(StorageType.FRIDGE, SectionType.CENTER, 0);
+		PurchasedItemMoveRequest request = new PurchasedItemMoveRequest(StorageType.FRIDGE, SectionType.CENTER, 0, null);
 		ExecutorService executor = Executors.newFixedThreadPool(2);
 		CountDownLatch moved = new CountDownLatch(1);
 		CountDownLatch commit = new CountDownLatch(1);
