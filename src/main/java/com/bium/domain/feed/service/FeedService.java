@@ -126,12 +126,10 @@ public class FeedService {
 		Map<Long, List<FridgeMember>> membersByFridge = fridgeMemberRepository.findAllWithUserByFridgeIdIn(fridgeIds)
 			.stream()
 			.collect(Collectors.groupingBy(member -> member.getFridge().getId()));
-		Map<Long, Long> likeCounts = feedLikeRepository.countByFridgeIdIn(fridgeIds).stream()
-			.collect(Collectors.toMap(FridgeIdCount::getFridgeId, FridgeIdCount::getTotal));
+		Map<Long, Long> likeCounts = toCountMap(feedLikeRepository.countByFridgeIdIn(fridgeIds));
 		Set<Long> liked = new HashSet<>(feedLikeRepository.findFridgeIdsByUserIdAndFridgeIdIn(userId, fridgeIds));
 		Set<Long> saved = new HashSet<>(feedSaveRepository.findFridgeIdsByUserIdAndFridgeIdIn(userId, fridgeIds));
-		Map<Long, Long> commentCounts = feedCommentRepository.countByFridgeIdIn(fridgeIds).stream()
-			.collect(Collectors.toMap(FridgeIdCount::getFridgeId, FridgeIdCount::getTotal));
+		Map<Long, Long> commentCounts = toCountMap(feedCommentRepository.countByFridgeIdIn(fridgeIds));
 		LocalDate today = LocalDate.now(clock);
 		// 기본 재료 사진은 보는 사람이 직접 올린 것만 보이므로 보는 사람 기준으로 한 번에 읽는다
 		IngredientImageLookup images = ingredientImageLookupService.forItems(userId,
@@ -163,6 +161,10 @@ public class FeedService {
 					mine);
 			})
 			.toList();
+	}
+
+	private Map<Long, Long> toCountMap(List<FridgeIdCount> counts) {
+		return counts.stream().collect(Collectors.toMap(FridgeIdCount::getFridgeId, FridgeIdCount::getTotal));
 	}
 
 	private String findOwnerNickname(List<FridgeMember> members) {

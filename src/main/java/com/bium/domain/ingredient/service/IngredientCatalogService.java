@@ -82,11 +82,7 @@ public class IngredientCatalogService {
 	@Transactional
 	public IngredientCatalogResponse create(Long userId, IngredientCatalogCreateRequest request) {
 		String name = request.name().strip();
-		// 기본 재료와 이름이 같으면 도감에 같은 재료가 두 개 보이므로 막는다
-		if (ingredientCatalogRepository.existsByOwnerIdAndName(userId, name)
-			|| ingredientCatalogRepository.existsByOwnerIsNullAndName(name)) {
-			throw new BusinessException(ErrorCode.DUPLICATE_CATALOG_NAME);
-		}
+		validateNameNotTaken(userId, name);
 
 		IngredientCatalog catalog = IngredientCatalog.builder()
 			.owner(userRepository.getReferenceById(userId))
@@ -116,10 +112,8 @@ public class IngredientCatalogService {
 			throw new BusinessException(ErrorCode.CATALOG_NOT_FOUND);
 		}
 		String name = request.name().strip();
-		// 기본 재료와 이름이 같으면 도감에 같은 재료가 두 개 보이므로 추가할 때처럼 막는다
-		if (!name.equals(catalog.getName()) && (ingredientCatalogRepository.existsByOwnerIdAndName(userId, name)
-			|| ingredientCatalogRepository.existsByOwnerIsNullAndName(name))) {
-			throw new BusinessException(ErrorCode.DUPLICATE_CATALOG_NAME);
+		if (!name.equals(catalog.getName())) {
+			validateNameNotTaken(userId, name);
 		}
 		catalog.update(name, request.emoji().strip(), request.category(), request.shelfLifeDays(),
 			request.purchaseCycleDays());
@@ -167,8 +161,7 @@ public class IngredientCatalogService {
 		if (!ingredientFavoriteRepository.existsById(new IngredientFavoriteId(userId, catalogId))) {
 			ingredientFavoriteRepository.save(new IngredientFavorite(userRepository.getReferenceById(userId), catalog));
 		}
-		return IngredientCatalogResponse.from(catalog, true, ingredientImageLookupService.forCatalog(userId, catalog),
-			findMySetting(userId, catalog));
+		return toResponse(userId, catalog, true);
 	}
 
 	// 즐겨찾기하지 않은 재료여도 오류 없이 같은 결과를 준다
@@ -176,8 +169,7 @@ public class IngredientCatalogService {
 	public IngredientCatalogResponse removeFavorite(Long userId, Long catalogId) {
 		IngredientCatalog catalog = findUsableCatalog(userId, catalogId);
 		ingredientFavoriteRepository.deleteById(new IngredientFavoriteId(userId, catalogId));
-		return IngredientCatalogResponse.from(catalog, false, ingredientImageLookupService.forCatalog(userId, catalog),
-			findMySetting(userId, catalog));
+		return toResponse(userId, catalog, false);
 	}
 
 	// 사진을 바꿀 때마다 새 키를 만들어, 화면이 옛 주소로 받아 둔 사진을 오래 캐시해도 새 사진과 섞이지 않게 한다.
@@ -190,21 +182,7 @@ public class IngredientCatalogService {
 		String newKey = UUID.randomUUID().toString();
 		ingredientImageRepository.save(new IngredientImage(newKey, IngredientImageProcessor.CONTENT_TYPE, png));
 
-		String oldKey;
-		if (catalog.isShared()) {
-			IngredientUserImageId mineId = new IngredientUserImageId(userId, catalogId);
-			IngredientUserImage mine = ingredientUserImageRepository.findById(mineId).orElse(null);
-			oldKey = mine == null ? null : mine.getImageKey();
-			if (mine == null) {
-				ingredientUserImageRepository.save(
-					new IngredientUserImage(userRepository.getReferenceById(userId), catalog, newKey));
-			} else {
-				mine.changeImageKey(newKey);
-			}
-		} else {
-			oldKey = catalog.getImageKey();
-			catalog.changeImageKey(newKey);
-		}
+		String oldKey = catalog.isShared() ? changeMyImageKey(userId, catalog, newKey) : swapImageKey(catalog, newKey);
 		if (oldKey != null) {
 			ingredientImageRepository.deleteById(oldKey);
 		}
@@ -245,6 +223,27 @@ public class IngredientCatalogService {
 		ingredientCatalogRepository.delete(catalog);
 	}
 
+	// 기본 재료에 내가 올린 사진의 키를 바꾸고, 앞서 올린 사진의 키를 준다. 처음 올리면 null을 준다
+	private String changeMyImageKey(Long userId, IngredientCatalog catalog, String newKey) {
+		IngredientUserImageId mineId = new IngredientUserImageId(userId, catalog.getId());
+		IngredientUserImage mine = ingredientUserImageRepository.findById(mineId).orElse(null);
+		if (mine == null) {
+			ingredientUserImageRepository.save(
+				new IngredientUserImage(userRepository.getReferenceById(userId), catalog, newKey));
+			return null;
+		}
+		String oldKey = mine.getImageKey();
+		mine.changeImageKey(newKey);
+		return oldKey;
+	}
+
+	// 내 재료의 사진 키를 바꾸고 옛 키를 준다
+	private String swapImageKey(IngredientCatalog catalog, String newKey) {
+		String oldKey = catalog.getImageKey();
+		catalog.changeImageKey(newKey);
+		return oldKey;
+	}
+
 	private void deleteImage(IngredientCatalog catalog) {
 		String imageKey = catalog.getImageKey();
 		if (imageKey != null) {
@@ -253,14 +252,23 @@ public class IngredientCatalogService {
 		}
 	}
 
-	private IngredientCatalogResponse imageResponse(Long userId, IngredientCatalog catalog) {
-		boolean favorite = ingredientFavoriteRepository.existsById(new IngredientFavoriteId(userId, catalog.getId()));
-		IngredientImageLookup images = ingredientImageLookupService.forCatalog(userId, catalog);
-		return IngredientCatalogResponse.from(catalog, favorite, images, findMySetting(userId, catalog));
+	// 기본 재료와 이름이 같으면 도감에 같은 재료가 두 개 보이므로 막는다
+	private void validateNameNotTaken(Long userId, String name) {
+		if (ingredientCatalogRepository.existsByOwnerIdAndName(userId, name)
+			|| ingredientCatalogRepository.existsByOwnerIsNullAndName(name)) {
+			throw new BusinessException(ErrorCode.DUPLICATE_CATALOG_NAME);
+		}
 	}
 
-	private IngredientUserSetting findMySetting(Long userId, IngredientCatalog catalog) {
-		return ingredientUserSettingFinder.find(userId, catalog);
+	private IngredientCatalogResponse imageResponse(Long userId, IngredientCatalog catalog) {
+		boolean favorite = ingredientFavoriteRepository.existsById(new IngredientFavoriteId(userId, catalog.getId()));
+		return toResponse(userId, catalog, favorite);
+	}
+
+	private IngredientCatalogResponse toResponse(Long userId, IngredientCatalog catalog, boolean favorite) {
+		IngredientImageLookup images = ingredientImageLookupService.forCatalog(userId, catalog);
+		IngredientUserSetting mine = ingredientUserSettingFinder.find(userId, catalog);
+		return IngredientCatalogResponse.from(catalog, favorite, images, mine);
 	}
 
 	// 사진을 바꾸는 요청이 겹치면 둘 다 옛 사진을 지우고 새 사진을 넣어 연결 없는 사진이 남거나, 기본 재료에 처음 올리는 두 요청이

@@ -54,12 +54,9 @@ public class FridgeService {
 	// 냉장고 이름은 멤버 모두에게 보이므로 공개 여부처럼 소유자만 바꾼다
 	@Transactional
 	public FridgeResponse rename(Long userId, Long fridgeId, FridgeNameRequest request) {
-		fridgeAccessValidator.validateOwner(fridgeId, userId);
-		Fridge fridge = fridgeRepository.findById(fridgeId)
-			.orElseThrow(() -> new BusinessException(ErrorCode.FRIDGE_NOT_FOUND));
+		Fridge fridge = findOwnedFridge(userId, fridgeId);
 		fridge.rename(request.name().strip());
-		return new FridgeResponse(fridge.getId(), fridge.getName(), MemberRole.OWNER, fridge.isPublic(),
-			fridge.getShoppingDay());
+		return ownerResponse(fridge);
 	}
 
 	// 내가 소유자이거나 멤버인 냉장고만 돌려준다
@@ -72,12 +69,9 @@ public class FridgeService {
 	// 냉장고 안 재료가 다른 사용자에게 보이므로 공개 여부는 소유자만 바꾼다
 	@Transactional
 	public FridgeResponse changeVisibility(Long userId, Long fridgeId, FridgeVisibilityRequest request) {
-		fridgeAccessValidator.validateOwner(fridgeId, userId);
-		Fridge fridge = fridgeRepository.findById(fridgeId)
-			.orElseThrow(() -> new BusinessException(ErrorCode.FRIDGE_NOT_FOUND));
+		Fridge fridge = findOwnedFridge(userId, fridgeId);
 		fridge.changeVisibility(request.isPublic());
-		return new FridgeResponse(fridge.getId(), fridge.getName(), MemberRole.OWNER, fridge.isPublic(),
-			fridge.getShoppingDay());
+		return ownerResponse(fridge);
 	}
 
 	// 장보기는 멤버가 함께 하므로 장보는 요일은 멤버 누구나 바꾼다. null이면 요일을 지운다
@@ -87,6 +81,18 @@ public class FridgeService {
 			.orElseThrow(() -> new BusinessException(ErrorCode.FRIDGE_NOT_FOUND));
 		member.getFridge().changeShoppingDay(request.shoppingDay());
 		return FridgeResponse.from(member);
+	}
+
+	// 소유자가 아니면 validateOwner가 막는다
+	private Fridge findOwnedFridge(Long userId, Long fridgeId) {
+		fridgeAccessValidator.validateOwner(fridgeId, userId);
+		return fridgeRepository.findById(fridgeId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.FRIDGE_NOT_FOUND));
+	}
+
+	private FridgeResponse ownerResponse(Fridge fridge) {
+		return new FridgeResponse(fridge.getId(), fridge.getName(), MemberRole.OWNER, fridge.isPublic(),
+			fridge.getShoppingDay());
 	}
 
 }
