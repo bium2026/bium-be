@@ -182,21 +182,7 @@ public class IngredientCatalogService {
 		String newKey = UUID.randomUUID().toString();
 		ingredientImageRepository.save(new IngredientImage(newKey, IngredientImageProcessor.CONTENT_TYPE, png));
 
-		String oldKey;
-		if (catalog.isShared()) {
-			IngredientUserImageId mineId = new IngredientUserImageId(userId, catalogId);
-			IngredientUserImage mine = ingredientUserImageRepository.findById(mineId).orElse(null);
-			oldKey = mine == null ? null : mine.getImageKey();
-			if (mine == null) {
-				ingredientUserImageRepository.save(
-					new IngredientUserImage(userRepository.getReferenceById(userId), catalog, newKey));
-			} else {
-				mine.changeImageKey(newKey);
-			}
-		} else {
-			oldKey = catalog.getImageKey();
-			catalog.changeImageKey(newKey);
-		}
+		String oldKey = catalog.isShared() ? changeMyImageKey(userId, catalog, newKey) : swapImageKey(catalog, newKey);
 		if (oldKey != null) {
 			ingredientImageRepository.deleteById(oldKey);
 		}
@@ -235,6 +221,27 @@ public class IngredientCatalogService {
 		ingredientCatalogRepository.deleteFavorites(catalogId);
 		deleteImage(catalog);
 		ingredientCatalogRepository.delete(catalog);
+	}
+
+	// 기본 재료에 내가 올린 사진의 키를 바꾸고, 앞서 올린 사진의 키를 준다. 처음 올리면 null을 준다
+	private String changeMyImageKey(Long userId, IngredientCatalog catalog, String newKey) {
+		IngredientUserImageId mineId = new IngredientUserImageId(userId, catalog.getId());
+		IngredientUserImage mine = ingredientUserImageRepository.findById(mineId).orElse(null);
+		if (mine == null) {
+			ingredientUserImageRepository.save(
+				new IngredientUserImage(userRepository.getReferenceById(userId), catalog, newKey));
+			return null;
+		}
+		String oldKey = mine.getImageKey();
+		mine.changeImageKey(newKey);
+		return oldKey;
+	}
+
+	// 내 재료의 사진 키를 바꾸고 옛 키를 준다
+	private String swapImageKey(IngredientCatalog catalog, String newKey) {
+		String oldKey = catalog.getImageKey();
+		catalog.changeImageKey(newKey);
+		return oldKey;
 	}
 
 	private void deleteImage(IngredientCatalog catalog) {
