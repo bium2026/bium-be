@@ -111,18 +111,7 @@ public class FridgeItemService {
 			int sortOrder = nextSortOrders.computeIfAbsent(entry.storage(),
 				storage -> nextCenterSortOrder(fridgeId, storage));
 			nextSortOrders.put(entry.storage(), sortOrder + 1);
-			items.add(FridgeItem.builder()
-				.fridge(fridge)
-				.name(entry.name().strip())
-				.emoji(blankToNull(entry.emoji()))
-				.quantity(BigDecimal.ONE)
-				.storage(entry.storage())
-				.section(SectionType.CENTER)
-				.sortOrder(sortOrder)
-				.purchasedAt(today)
-				.expiresAt(entry.expiresAt())
-				.createdBy(createdBy)
-				.build());
+			items.add(uncatalogedItem(fridge, entry, sortOrder, today, createdBy));
 		}
 		fridgeItemRepository.saveAll(items);
 		items.forEach(item -> activityLogService.recordItem(userId, item, ActivityAction.ADD));
@@ -197,13 +186,7 @@ public class FridgeItemService {
 		Map<Long, Integer> versions = new LinkedHashMap<>();
 		request.items().forEach(item -> versions.putIfAbsent(item.fridgeItemId(), item.version()));
 
-		List<FridgeItem> items = fridgeItemRepository.findAllByIdInOrderById(versions.keySet());
-		// 다른 냉장고의 재료는 있는지도 알 수 없게 없는 재료와 같은 오류를 준다
-		if (items.size() != versions.size()
-			|| items.stream().anyMatch(item -> item.isDeleted() || !item.getFridge().getId().equals(fridgeId))) {
-			throw new BusinessException(ErrorCode.FRIDGE_ITEM_NOT_FOUND);
-		}
-		items.forEach(item -> validateVersion(item, versions.get(item.getId())));
+		List<FridgeItem> items = findItemsToDelete(fridgeId, versions);
 
 		LocalDateTime now = LocalDateTime.now(clock);
 		items.forEach(item -> item.delete(now));
@@ -211,6 +194,34 @@ public class FridgeItemService {
 		fridgeItemRepository.flush();
 		items.forEach(item -> activityLogService.recordItem(userId, item, ActivityAction.DELETE));
 		return new FridgeItemBulkDeleteResponse(List.copyOf(versions.keySet()));
+	}
+
+	// 다른 냉장고의 재료는 있는지도 알 수 없게 없는 재료와 같은 오류를 준다
+	private List<FridgeItem> findItemsToDelete(Long fridgeId, Map<Long, Integer> versions) {
+		List<FridgeItem> items = fridgeItemRepository.findAllByIdInOrderById(versions.keySet());
+		if (items.size() != versions.size()
+			|| items.stream().anyMatch(item -> item.isDeleted() || !item.getFridge().getId().equals(fridgeId))) {
+			throw new BusinessException(ErrorCode.FRIDGE_ITEM_NOT_FOUND);
+		}
+		items.forEach(item -> validateVersion(item, versions.get(item.getId())));
+		return items;
+	}
+
+	// 영수증에서 읽은 재료처럼 도감과 이어지지 않은 재료를 중앙 칸에 만든다
+	private FridgeItem uncatalogedItem(Fridge fridge, FridgeItemBulkCreateRequest.Item entry, int sortOrder,
+		LocalDate today, User createdBy) {
+		return FridgeItem.builder()
+			.fridge(fridge)
+			.name(entry.name().strip())
+			.emoji(blankToNull(entry.emoji()))
+			.quantity(BigDecimal.ONE)
+			.storage(entry.storage())
+			.section(SectionType.CENTER)
+			.sortOrder(sortOrder)
+			.purchasedAt(today)
+			.expiresAt(entry.expiresAt())
+			.createdBy(createdBy)
+			.build();
 	}
 
 	// 같은 냉장고에 동시에 재료를 넣으면 같은 순번(sortOrder)을 받으므로 냉장고 행을 잠가 하나씩 처리한다
