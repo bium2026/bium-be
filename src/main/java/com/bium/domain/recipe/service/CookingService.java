@@ -99,35 +99,14 @@ public class CookingService {
 		Map<Long, UsedItem> usedItems = new LinkedHashMap<>();
 		request.items().forEach(item -> usedItems.putIfAbsent(item.fridgeItemId(), item));
 
-		Map<Long, FridgeItem> items = fridgeItemRepository.findAllById(usedItems.keySet()).stream()
-			.collect(Collectors.toMap(FridgeItem::getId, Function.identity()));
-		for (UsedItem used : usedItems.values()) {
-			FridgeItem item = items.get(used.fridgeItemId());
-			// 다른 냉장고의 재료는 있는지도 알 수 없게 없는 재료와 같은 오류를 준다
-			if (item == null || item.isDeleted() || !item.getFridge().getId().equals(fridgeId)) {
-				throw new BusinessException(ErrorCode.FRIDGE_ITEM_NOT_FOUND);
-			}
-			if (!item.getVersion().equals(used.version())) {
-				throw new BusinessException(ErrorCode.CONCURRENT_MODIFICATION);
-			}
-		}
+		Map<Long, FridgeItem> items = findUsableItems(fridgeId, usedItems);
 
 		CookingLog cookingLog = cookingLogRepository.save(
 			new CookingLog(recipe.getFridge(), recipe, userRepository.getReferenceById(userId)));
 		LocalDateTime now = LocalDateTime.now(clock);
 		List<CookingLogItem> logItems = new ArrayList<>();
 		for (UsedItem used : usedItems.values()) {
-			FridgeItem item = items.get(used.fridgeItemId());
-			BigDecimal quantityBefore = item.getQuantity();
-			BigDecimal deducted = item.use(used.quantity(), now);
-			logItems.add(CookingLogItem.builder()
-				.cookingLog(cookingLog)
-				.fridgeItem(item)
-				.quantityBefore(quantityBefore)
-				.deductedQuantity(deducted)
-				// 일부만 쓴 재료는 냉장고에 남아 있어, 되돌릴 때 줄인 수량만 더한다
-				.deletedByDeduction(item.isDeleted())
-				.build());
+			logItems.add(deduct(cookingLog, items.get(used.fridgeItemId()), used.quantity(), now));
 		}
 		// 그 사이 다른 멤버가 같은 재료를 고쳤으면 여기서 버전 충돌로 막는다.
 		// 차감 기록과 활동 기록은 재료 행을 참조해서, 먼저 넣으면 MySQL에서 같은 재료를 동시에 빼는 두 요청이 서로 기다리다 막힌다.
@@ -168,6 +147,36 @@ public class CookingService {
 		restoredItems.forEach(item -> activityLogService.recordCooking(userId, item, cookingLog, ActivityAction.RESTORE));
 
 		return new CookingUndoResponse(cookingLogId, restoredItems.stream().map(FridgeItem::getId).toList(), now);
+	}
+
+	// 다른 냉장고의 재료는 있는지도 알 수 없게 없는 재료와 같은 오류를 준다
+	private Map<Long, FridgeItem> findUsableItems(Long fridgeId, Map<Long, UsedItem> usedItems) {
+		Map<Long, FridgeItem> items = fridgeItemRepository.findAllById(usedItems.keySet()).stream()
+			.collect(Collectors.toMap(FridgeItem::getId, Function.identity()));
+		for (UsedItem used : usedItems.values()) {
+			FridgeItem item = items.get(used.fridgeItemId());
+			if (item == null || item.isDeleted() || !item.getFridge().getId().equals(fridgeId)) {
+				throw new BusinessException(ErrorCode.FRIDGE_ITEM_NOT_FOUND);
+			}
+			if (!item.getVersion().equals(used.version())) {
+				throw new BusinessException(ErrorCode.CONCURRENT_MODIFICATION);
+			}
+		}
+		return items;
+	}
+
+	// 재료에서 쓴 양을 빼고, 되돌릴 때 쓸 차감 기록을 만든다
+	private CookingLogItem deduct(CookingLog cookingLog, FridgeItem item, BigDecimal quantity, LocalDateTime now) {
+		BigDecimal quantityBefore = item.getQuantity();
+		BigDecimal deducted = item.use(quantity, now);
+		return CookingLogItem.builder()
+			.cookingLog(cookingLog)
+			.fridgeItem(item)
+			.quantityBefore(quantityBefore)
+			.deductedQuantity(deducted)
+			// 일부만 쓴 재료는 냉장고에 남아 있어, 되돌릴 때 줄인 수량만 더한다
+			.deletedByDeduction(item.isDeleted())
+			.build();
 	}
 
 	// 유통기한이 빠른 재료부터 먼저 쓰도록 추천한다. 유통기한이 없으면 뒤로 보낸다.
