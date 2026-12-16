@@ -51,8 +51,7 @@ public class FridgeMemberService {
 		if (userId.equals(targetUserId)) {
 			throw new BusinessException(ErrorCode.OWNER_CANNOT_LEAVE);
 		}
-		FridgeMember target = fridgeMemberRepository.findByFridgeIdAndUserId(fridgeId, targetUserId)
-			.orElseThrow(() -> new BusinessException(ErrorCode.FRIDGE_MEMBER_NOT_FOUND));
+		FridgeMember target = findTarget(fridgeId, targetUserId);
 		fridgeMemberRepository.delete(target);
 		// 기록에는 내보낸 주인이 행동한 사람으로, 내보내진 사람이 대상으로 남는다.
 		// 초대 코드 만들기처럼 냉장고 행을 먼저 잡고 초대 코드를 잠가야 둘이 동시에 와도 서로 막히지 않아서 기록을 먼저 넣는다
@@ -69,10 +68,8 @@ public class FridgeMemberService {
 		if (userId.equals(targetUserId)) {
 			throw new BusinessException(ErrorCode.ALREADY_FRIDGE_OWNER);
 		}
-		FridgeMember target = fridgeMemberRepository.findByFridgeIdAndUserId(fridgeId, targetUserId)
-			.orElseThrow(() -> new BusinessException(ErrorCode.FRIDGE_MEMBER_NOT_FOUND));
-		FridgeMember me = fridgeMemberRepository.findByFridgeIdAndUserId(fridgeId, userId)
-			.orElseThrow(() -> new BusinessException(ErrorCode.FRIDGE_NOT_FOUND));
+		FridgeMember target = findTarget(fridgeId, targetUserId);
+		FridgeMember me = findMe(fridgeId, userId);
 		me.changeRole(MemberRole.MEMBER);
 		target.changeRole(MemberRole.OWNER);
 		activityLogService.recordOwnerTransfer(userId, fridgeId, targetUserId);
@@ -80,13 +77,23 @@ public class FridgeMemberService {
 	}
 
 	public void leave(Long userId, Long fridgeId) {
-		FridgeMember me = fridgeMemberRepository.findByFridgeIdAndUserId(fridgeId, userId)
-			.orElseThrow(() -> new BusinessException(ErrorCode.FRIDGE_NOT_FOUND));
+		FridgeMember me = findMe(fridgeId, userId);
 		if (me.getRole() == MemberRole.OWNER) {
 			throw new BusinessException(ErrorCode.OWNER_CANNOT_LEAVE);
 		}
 		fridgeMemberRepository.delete(me);
 		activityLogService.recordMember(userId, fridgeId, ActivityAction.LEAVE);
+	}
+
+	private FridgeMember findTarget(Long fridgeId, Long targetUserId) {
+		return fridgeMemberRepository.findByFridgeIdAndUserId(fridgeId, targetUserId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.FRIDGE_MEMBER_NOT_FOUND));
+	}
+
+	// 멤버가 아니면 냉장고가 있는지도 알 수 없게 없는 냉장고와 같은 오류를 준다
+	private FridgeMember findMe(Long fridgeId, Long userId) {
+		return fridgeMemberRepository.findByFridgeIdAndUserId(fridgeId, userId)
+			.orElseThrow(() -> new BusinessException(ErrorCode.FRIDGE_NOT_FOUND));
 	}
 
 }
