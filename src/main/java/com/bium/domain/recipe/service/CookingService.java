@@ -39,7 +39,6 @@ import com.bium.domain.recipe.recommendation.IngredientMatcher;
 import com.bium.domain.recipe.repository.CookingLogItemRepository;
 import com.bium.domain.recipe.repository.CookingLogRepository;
 import com.bium.domain.recipe.repository.RecipeIngredientRepository;
-import com.bium.domain.recipe.repository.RecipeRepository;
 import com.bium.domain.user.repository.UserRepository;
 import com.bium.global.exception.BusinessException;
 import com.bium.global.exception.ErrorCode;
@@ -56,7 +55,7 @@ import lombok.RequiredArgsConstructor;
 @Transactional
 public class CookingService {
 
-	private final RecipeRepository recipeRepository;
+	private final RecipeFinder recipeFinder;
 	private final RecipeIngredientRepository recipeIngredientRepository;
 	private final FridgeItemRepository fridgeItemRepository;
 	private final FridgeRepository fridgeRepository;
@@ -70,7 +69,7 @@ public class CookingService {
 
 	@Transactional(readOnly = true)
 	public CookingCandidatesResponse getCandidates(Long userId, Long recipeId) {
-		Recipe recipe = findAccessibleRecipe(userId, recipeId);
+		Recipe recipe = recipeFinder.findAccessible(userId, recipeId);
 		List<FridgeItem> fridgeItems = fridgeItemRepository.findAllByFridgeIdAndDeletedAtIsNull(
 			recipe.getFridge().getId());
 		IngredientImageLookup images = ingredientImageLookupService.forItems(userId, fridgeItems);
@@ -93,7 +92,7 @@ public class CookingService {
 
 	// 재료를 하나라도 뺄 수 없으면 아무것도 빼지 않는다
 	public CookingLogResponse cook(Long userId, Long recipeId, CookingRequest request) {
-		Recipe recipe = findAccessibleRecipe(userId, recipeId);
+		Recipe recipe = recipeFinder.findAccessible(userId, recipeId);
 		Long fridgeId = recipe.getFridge().getId();
 
 		// 레시피 재료 두 개가 같은 냉장고 재료로 추천될 수 있어 같은 재료는 한 번만 뺀다
@@ -183,14 +182,6 @@ public class CookingService {
 	// 레시피 추천(RecommendationIngredient.isUsable)과 같이 유통기한 당일까지는 쓸 수 있는 재료로 본다
 	private static boolean isExpired(FridgeItem item, LocalDate today) {
 		return item.getExpiresAt() != null && item.getExpiresAt().isBefore(today);
-	}
-
-	// 다른 냉장고의 레시피는 있는지도 알 수 없게 없는 레시피와 같은 오류를 준다. 지운 레시피도 없는 레시피로 본다
-	private Recipe findAccessibleRecipe(Long userId, Long recipeId) {
-		return recipeRepository.findById(recipeId)
-			.filter(recipe -> !recipe.isDeleted())
-			.filter(recipe -> fridgeAccessValidator.isMember(recipe.getFridge().getId(), userId))
-			.orElseThrow(() -> new BusinessException(ErrorCode.RECIPE_NOT_FOUND));
 	}
 
 }
