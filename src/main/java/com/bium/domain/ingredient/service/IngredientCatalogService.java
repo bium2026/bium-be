@@ -82,11 +82,7 @@ public class IngredientCatalogService {
 	@Transactional
 	public IngredientCatalogResponse create(Long userId, IngredientCatalogCreateRequest request) {
 		String name = request.name().strip();
-		// 기본 재료와 이름이 같으면 도감에 같은 재료가 두 개 보이므로 막는다
-		if (ingredientCatalogRepository.existsByOwnerIdAndName(userId, name)
-			|| ingredientCatalogRepository.existsByOwnerIsNullAndName(name)) {
-			throw new BusinessException(ErrorCode.DUPLICATE_CATALOG_NAME);
-		}
+		validateNameNotTaken(userId, name);
 
 		IngredientCatalog catalog = IngredientCatalog.builder()
 			.owner(userRepository.getReferenceById(userId))
@@ -116,10 +112,8 @@ public class IngredientCatalogService {
 			throw new BusinessException(ErrorCode.CATALOG_NOT_FOUND);
 		}
 		String name = request.name().strip();
-		// 기본 재료와 이름이 같으면 도감에 같은 재료가 두 개 보이므로 추가할 때처럼 막는다
-		if (!name.equals(catalog.getName()) && (ingredientCatalogRepository.existsByOwnerIdAndName(userId, name)
-			|| ingredientCatalogRepository.existsByOwnerIsNullAndName(name))) {
-			throw new BusinessException(ErrorCode.DUPLICATE_CATALOG_NAME);
+		if (!name.equals(catalog.getName())) {
+			validateNameNotTaken(userId, name);
 		}
 		catalog.update(name, request.emoji().strip(), request.category(), request.shelfLifeDays(),
 			request.purchaseCycleDays());
@@ -250,6 +244,14 @@ public class IngredientCatalogService {
 		if (imageKey != null) {
 			catalog.changeImageKey(null);
 			ingredientImageRepository.deleteById(imageKey);
+		}
+	}
+
+	// 기본 재료와 이름이 같으면 도감에 같은 재료가 두 개 보이므로 막는다
+	private void validateNameNotTaken(Long userId, String name) {
+		if (ingredientCatalogRepository.existsByOwnerIdAndName(userId, name)
+			|| ingredientCatalogRepository.existsByOwnerIsNullAndName(name)) {
+			throw new BusinessException(ErrorCode.DUPLICATE_CATALOG_NAME);
 		}
 	}
 
