@@ -111,9 +111,13 @@ public class ReceiptScanService {
 		// 잘못된 요청은 Claude API를 부르지 않으므로 호출 수를 쓰기 전에 거절한다
 		rateLimiter.check(String.valueOf(userId));
 
-		String text;
+		String text = readReceipt(bytes, mimeType);
+		return new ReceiptScanResponse(useBasicCatalogEmoji(userId, itemParser.parse(text, LocalDate.now(clock))));
+	}
+
+	private String readReceipt(byte[] bytes, String mimeType) {
 		try {
-			text = claudeClient.generateJson(PROMPT, bytes, mimeType);
+			return claudeClient.generateJson(PROMPT, bytes, mimeType);
 		} catch (BusinessException exception) {
 			// 요청 실패 문구가 레시피 추천용이라 영수증 문구로 바꾼다. 한도 초과는 그대로 알린다
 			if (exception.getErrorCode() == ErrorCode.AI_REQUEST_FAILED) {
@@ -121,7 +125,6 @@ public class ReceiptScanService {
 			}
 			throw exception;
 		}
-		return new ReceiptScanResponse(useBasicCatalogEmoji(userId, itemParser.parse(text, LocalDate.now(clock))));
 	}
 
 	// 기본 재료와 이름이 같으면 도감 아이콘을 쓴다. 모델이 고른 이모지가 재료마다 달라지거나, 두부처럼 맞는 이모지가 없는 재료에 엉뚱한 기호를 넣는 일을 막는다.
@@ -130,6 +133,17 @@ public class ReceiptScanService {
 		if (items.isEmpty()) {
 			return items;
 		}
+		Map<String, String> basicEmojis = findBasicEmojis(userId);
+		return items.stream()
+			.map(item -> {
+				String emoji = basicEmojis.get(item.name());
+				return emoji == null ? item : new ReceiptScanResponse.Item(item.name(), emoji, item.storage(), item.expiresAt());
+			})
+			.toList();
+	}
+
+	// 기본 재료 이름별 아이콘. 이름이 겹치면 먼저 넣은 재료의 아이콘을 쓴다
+	private Map<String, String> findBasicEmojis(Long userId) {
 		Map<Long, IngredientUserSetting> settings = ingredientUserSettingFinder.findAll(userId);
 		Map<String, String> basicEmojis = new HashMap<>();
 		for (IngredientCatalog catalog : catalogRepository.findAllByOwnerIsNullOrderByIdAsc()) {
@@ -138,12 +152,7 @@ public class ReceiptScanService {
 				basicEmojis.putIfAbsent(catalog.getName(), emoji);
 			}
 		}
-		return items.stream()
-			.map(item -> {
-				String emoji = basicEmojis.get(item.name());
-				return emoji == null ? item : new ReceiptScanResponse.Item(item.name(), emoji, item.storage(), item.expiresAt());
-			})
-			.toList();
+		return basicEmojis;
 	}
 
 	private void validateContentType(MultipartFile image) {
@@ -177,28 +186,7 @@ public class ReceiptScanService {
 			if (readers == null || !readers.hasNext()) {
 				throw new BusinessException(ErrorCode.RECEIPT_IMAGE_TOO_LARGE);
 			}
-			ImageReader reader = readers.next();
-			BufferedImage source;
-			try {
-				reader.setInput(input, true, true);
-				int longSide = Math.max(reader.getWidth(0), reader.getHeight(0));
-				int step = Math.max(1, (longSide + MAX_CLAUDE_IMAGE_SIDE - 1) / MAX_CLAUDE_IMAGE_SIDE);
-				ImageReadParam param = reader.getDefaultReadParam();
-				param.setSourceSubsampling(step, step, 0, 0);
-				source = reader.read(0, param);
-			} finally {
-				reader.dispose();
-			}
-			// PNG의 투명한 부분은 JPG에 담을 수 없어서 흰 바탕에 옮겨 그린다
-			BufferedImage rgb = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_RGB);
-			Graphics2D graphics = rgb.createGraphics();
-			try {
-				graphics.setColor(Color.WHITE);
-				graphics.fillRect(0, 0, rgb.getWidth(), rgb.getHeight());
-				graphics.drawImage(source, 0, 0, null);
-			} finally {
-				graphics.dispose();
-			}
+			BufferedImage rgb = onWhiteBackground(readSubsampled(readers.next(), input));
 			ByteArrayOutputStream output = new ByteArrayOutputStream();
 			ImageIO.write(rgb, "jpg", output);
 			if (output.size() > MAX_CLAUDE_IMAGE_BYTES) {
@@ -212,6 +200,34 @@ public class ReceiptScanService {
 			// 형식은 맞지만 깨진 파일은 읽는 도중 실패한다
 			throw new BusinessException(ErrorCode.INVALID_RECEIPT_IMAGE, exception);
 		}
+	}
+
+	// 긴 변이 MAX_CLAUDE_IMAGE_SIDE 이하가 되도록 픽셀을 건너뛰며 읽는다
+	private BufferedImage readSubsampled(ImageReader reader, ImageInputStream input) throws IOException {
+		try {
+			reader.setInput(input, true, true);
+			int longSide = Math.max(reader.getWidth(0), reader.getHeight(0));
+			int step = Math.max(1, (longSide + MAX_CLAUDE_IMAGE_SIDE - 1) / MAX_CLAUDE_IMAGE_SIDE);
+			ImageReadParam param = reader.getDefaultReadParam();
+			param.setSourceSubsampling(step, step, 0, 0);
+			return reader.read(0, param);
+		} finally {
+			reader.dispose();
+		}
+	}
+
+	// PNG의 투명한 부분은 JPG에 담을 수 없어서 흰 바탕에 옮겨 그린다
+	private BufferedImage onWhiteBackground(BufferedImage source) {
+		BufferedImage rgb = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_RGB);
+		Graphics2D graphics = rgb.createGraphics();
+		try {
+			graphics.setColor(Color.WHITE);
+			graphics.fillRect(0, 0, rgb.getWidth(), rgb.getHeight());
+			graphics.drawImage(source, 0, 0, null);
+		} finally {
+			graphics.dispose();
+		}
+		return rgb;
 	}
 
 	private boolean startsWith(byte[] bytes, byte[] signature) {
