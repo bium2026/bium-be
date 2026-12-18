@@ -1,0 +1,310 @@
+Enum storage_type {
+  FRIDGE   [note: '냉장실']
+  FREEZER  [note: '냉동실']
+  ROOM     [note: '실온']
+}
+
+Enum section_type {
+  CENTER      [note: '중앙 칸(선반)']
+  LEFT_DOOR   [note: '왼쪽 문칸']
+  RIGHT_DOOR  [note: '오른쪽 문칸']
+}
+
+Enum member_role {
+  OWNER
+  MEMBER
+}
+
+// ───────── 회원·냉장고·공유 ─────────
+Table users {
+  id          bigint [pk, increment]
+  email       varchar(255) [unique, note: '로그인 이메일(소문자). 아이디로 로그인하던 때 만든 계정은 비어 있을 수 있다']
+  password    varchar(255) [not null, note: 'BCrypt 해시']
+  nickname    varchar(30)  [not null]
+  created_at  datetime
+  updated_at  datetime
+}
+
+Table refresh_tokens {   // 액세스 토큰이 만료되면 다시 로그인하지 않고 새 토큰을 받는 데 쓴다
+  id          bigint [pk, increment]
+  user_id     bigint [ref: > users.id, not null]
+  token_hash  varchar(64) [unique, not null, note: '토큰 원문의 SHA-256 해시. 원문은 저장하지 않는다']
+  expires_at  datetime [not null, note: '발급 후 14일. 갱신하면 지우고 새 토큰을 만든다(회전)']
+  created_at  datetime
+  Note: '로그아웃하면 그 토큰을, 비밀번호를 바꾸거나 탈퇴하면 그 사람의 토큰을 모두 지운다'
+}
+
+Table fridges {
+  id          bigint [pk, increment]
+  name        varchar(50) [not null]
+  is_public   boolean [default: false, note: '피드 공개 여부']
+  shopping_day varchar(10) [note: '장보는 요일 MONDAY~SUNDAY, 정하지 않았으면 null']
+  created_at  datetime
+  updated_at  datetime
+}
+
+Table fridge_members {
+  id          bigint [pk, increment]
+  fridge_id   bigint [ref: > fridges.id, not null]
+  user_id     bigint [ref: > users.id, not null]
+  role        member_role [not null]
+  joined_at   datetime
+  indexes { (fridge_id, user_id) [unique] }
+}
+
+Table fridge_invites {
+  id          bigint [pk, increment]
+  fridge_id   bigint [ref: > fridges.id, not null]
+  code        varchar(12) [unique, not null]
+  created_by  bigint [ref: > users.id]
+  expires_at  datetime
+  is_active   boolean [default: true]
+  created_at  datetime
+}
+
+// ───────── 도감·영양 ─────────
+Table ingredient_catalog {
+  id                  bigint [pk, increment]
+  owner_id            bigint [ref: > users.id, null, note: 'NULL=공용 도감, 값=사용자 커스텀']
+  owner_key           bigint [not null, note: '생성 컬럼: GENERATED ALWAYS AS (IFNULL(owner_id, 0)) (VIRTUAL). 공용 도감 이름 중복을 막기 위한 unique 전용']
+  name                varchar(50) [not null]
+  emoji               varchar(16) [note: '도감 화면 아이콘']
+  category            varchar(30) [note: 'VEGETABLE / MEAT / DAIRY / FRUIT / ETC']
+  default_storage     storage_type
+  shelf_life_days     int  [note: '기본 유통기한(일)']
+  purchase_cycle_days int  [note: '기본 구매 주기(일)']
+  default_unit        varchar(10)
+  image_key           varchar(36) [null, note: '내가 추가한 재료에 올린 사진(ingredient_images.image_key). 기본 재료의 사진은 ingredient_user_images에 둔다']
+  indexes { (owner_key, name) [unique] }
+}
+
+Table ingredient_images {
+  image_key    varchar(36) [pk, note: '무작위 키. 로그인 없이 받는 사진 주소(/api/ingredient-images/{image_key})에 쓴다']
+  content_type varchar(20) [not null, note: '서버가 다시 만든 image/png']
+  data         mediumblob [not null, note: '긴 변 256px 이하 PNG']
+  created_at   datetime
+}
+
+Table ingredient_user_images {   // 기본 재료(owner_id NULL)에 사용자가 올린 사진. 올린 사용자의 화면에서만 이모지 대신 보인다
+  user_id    bigint [ref: > users.id, not null]
+  catalog_id bigint [ref: > ingredient_catalog.id, not null]
+  image_key  varchar(36) [not null, note: 'ingredient_images.image_key']
+  created_at datetime
+  indexes { (user_id, catalog_id) [pk] }
+}
+
+Table ingredient_user_settings {   // 기본 재료(owner_id NULL)에 사용자가 정한 이모지·기본 유통기한. 정한 사용자의 도감과 그 사용자가 넣거나 담는 재료에만 쓴다
+  user_id         bigint [ref: > users.id, not null]
+  catalog_id      bigint [ref: > ingredient_catalog.id, not null]
+  emoji           varchar(16) [null, note: '비면 기본 재료의 이모지']
+  shelf_life_days int [null, note: '비면 기본 재료의 기본 유통기한. 1~365']
+  updated_at      datetime
+  indexes { (user_id, catalog_id) [pk] }
+}
+
+Table ingredient_favorites {   // 도감 즐겨찾기 (사용자별). 도감 목록에서 위쪽에 보여 준다
+  user_id    bigint [ref: > users.id, not null]
+  catalog_id bigint [ref: > ingredient_catalog.id, not null]
+  created_at datetime
+  indexes { (user_id, catalog_id) [pk] }
+}
+
+Table food_nutrition {
+  id              bigint [pk, increment]
+  search_name     varchar(50) [unique, not null, note: '식약처에 보낸 검색어. 도감 재료는 도감 이름, 나머지는 재료 이름']
+  food_code       varchar(30) [note: '식품영양성분 DB 식품코드. NULL=맞는 식품 없음']
+  food_name       varchar(100) [note: '식약처에서 맞춘 식품 이름']
+  base_amount_g   decimal(7,2) [note: '영양 값의 기준량(보통 100)']
+  calories_kcal   decimal(7,2)
+  carbohydrate_g  decimal(7,2)
+  protein_g       decimal(7,2)
+  fat_g           decimal(7,2)
+  fetched_at      datetime [not null]
+  Note: '재료 이름마다 식약처 조회 결과를 저장해 다시 부르지 않는다. 도감 재료와 영수증 재료가 같은 이름이면 같은 행을 쓴다'
+}
+
+// ───────── 냉장고 속 재료 ─────────
+Table fridge_items {
+  id                  bigint [pk, increment]
+  fridge_id           bigint [ref: > fridges.id, not null]
+  catalog_id          bigint [ref: > ingredient_catalog.id, null]
+  name                varchar(50) [not null]
+  emoji               varchar(16) [note: '냉장고 화면 아이콘']
+  quantity            decimal(8,2) [not null]
+  unit                varchar(10)
+  storage             storage_type [not null]
+  section             section_type [not null]
+  sort_order          int [not null]
+  purchased_at        date
+  expires_at          date
+  purchase_cycle_days int  [note: '도감 값 복사, 개별 수정 가능']
+  created_by          bigint [ref: > users.id, note: '등록자 표시']
+  version             int  [not null, default: 0, note: 'JPA @Version 낙관적 락']
+  deleted_at          datetime [null, note: '소프트 삭제']
+  created_at          datetime
+  updated_at          datetime
+  indexes {
+    (fridge_id, storage, section, sort_order)
+    expires_at
+  }
+}
+
+Table purchased_items {   // 장본 음식 (냉장고에 넣기 전 단계)
+  id              bigint [pk, increment]
+  fridge_id       bigint [ref: > fridges.id, not null, note: '넣을 냉장고']
+  user_id         bigint [ref: > users.id, not null, note: '장 본 사람']
+  catalog_id      bigint [ref: > ingredient_catalog.id, null]
+  name            varchar(50) [not null]
+  emoji           varchar(16) [note: '장본 음식 패널 아이콘. 냉장고로 옮길 때 복사']
+  quantity        decimal(8,2)
+  unit            varchar(10)
+  storage         storage_type [note: '도감 기본값으로 채움']
+  purchased_at    date
+  expires_at      date
+  source          varchar(10) [note: 'MANUAL / RECEIPT']
+  fridge_item_id  bigint [ref: - fridge_items.id, null, unique, note: '냉장고로 옮겨 생성된 재료. NULL=아직 안 넣음']
+  moved_at        datetime [null, note: '냉장고로 옮긴 시각']
+  created_at      datetime
+  indexes { (fridge_id, moved_at) }
+}
+
+Table shopping_list_items {   // 장보기 목록 (냉장고 단위로 공유)
+  id          bigint [pk, increment]
+  fridge_id   bigint [ref: > fridges.id, not null]
+  created_by  bigint [ref: > users.id, not null, note: '목록에 담은 사람']
+  catalog_id  bigint [ref: > ingredient_catalog.id, null]
+  recipe_id   bigint [ref: > recipes.id, null, note: '부족 재료 추천에서 담은 경우']
+  name        varchar(50) [not null]
+  quantity    decimal(8,2)
+  unit        varchar(10)
+  is_checked  boolean [default: false]
+  created_at  datetime
+  indexes { (fridge_id, is_checked) }
+}
+
+Table market_prices {   // KAMIS 소매가 시세 (장보기 목록 표시용, 매일 덮어씀)
+  id              bigint [pk, increment]
+  item_name       varchar(50) [unique, not null, note: 'KAMIS 품목명. shopping_list_items.name과 같은 이름으로 맞춤']
+  kind_name       varchar(50) [note: '최저가 품종명']
+  grade           varchar(20) [note: '최저가 등급 (상품 / 중품)']
+  unit            varchar(20) [note: '조사 단위 (예: 1kg, 10개)']
+  price           int [not null, note: '품종·등급 중 최저 소매가(원). 같은 단위끼리만 비교']
+  week_ago_price  int [note: '최저가 품종·등급의 1주일 전 가격']
+  survey_date     date [not null, note: '조사일']
+  fetched_at      datetime
+}
+
+// ───────── 레시피·차감 ─────────
+Table recipes {
+  id            bigint [pk, increment]
+  fridge_id     bigint [ref: > fridges.id, not null]
+  requested_by  bigint [ref: > users.id]
+  type          varchar(10) [note: 'RECOMMEND(보유 재료) / TARGET(만들고 싶은 음식)']
+  title         varchar(100) [not null]
+  emoji         varchar(16)
+  summary       varchar(255)
+  steps         json
+  tips          json
+  cook_minutes  int
+  difficulty    varchar(10) [note: 'EASY / NORMAL / HARD']
+  servings      int
+  calories_kcal int
+  protein_g     int [note: '1인분 영양 정보(g)']
+  carbohydrate_g int
+  fat_g         int
+  created_at    datetime
+  deleted_at    datetime [null, note: '소프트 삭제. 요리 기록·장보기 목록이 레시피를 가리켜 행은 남긴다']
+}
+
+Table recipe_ingredients {
+  id           bigint [pk, increment]
+  recipe_id    bigint [ref: > recipes.id, not null]
+  catalog_id   bigint [ref: > ingredient_catalog.id, null]
+  name         varchar(50) [not null]
+  quantity     decimal(8,2)
+  unit         varchar(10)
+  amount       varchar(50) [note: 'AI가 주는 분량 문자열 (예: 1/2모, 1큰술)']
+  source       varchar(10) [note: 'FRIDGE(냉장고 재료) / BASIC(기본 양념) / MISSING(냉장고에 없어 사야 하는 재료)']
+  is_required  boolean [default: true]
+}
+
+Table cooking_logs {   // 차감 기록(헤더)
+  id         bigint [pk, increment]
+  fridge_id  bigint [ref: > fridges.id, not null]
+  recipe_id  bigint [ref: > recipes.id, not null]
+  user_id    bigint [ref: > users.id, not null]
+  cooked_at  datetime
+  undone_at  datetime [null, note: '되돌리기 시각. 값이 있으면 다시 되돌릴 수 없음']
+}
+
+Table cooking_log_items {   // 차감 기록(상세)
+  id                 bigint [pk, increment]
+  cooking_log_id     bigint [ref: > cooking_logs.id, not null]
+  fridge_item_id     bigint [ref: > fridge_items.id, not null]
+  quantity_before    decimal(8,2) [note: '기록용. 되돌리기에 쓰지 않음']
+  deducted_quantity  decimal(8,2) [not null, note: '되돌리기 = 현재 수량 + deducted_quantity']
+  deleted_by_deduction boolean [not null, default: false, note: '이 차감으로 수량이 0이 되어 소프트 삭제됐는지. true면 되돌릴 때 deleted_at을 NULL로 복구']
+}
+
+// ───────── 활동·알림·피드 ─────────
+Table activity_logs {
+  id              bigint [pk, increment]
+  fridge_id       bigint [ref: > fridges.id, not null]
+  user_id         bigint [ref: > users.id, not null]
+  fridge_item_id  bigint [ref: > fridge_items.id, null]
+  cooking_log_id  bigint [ref: > cooking_logs.id, null, note: '요리 차감·되돌리기 기록일 때 어느 요리인지. 활동 기록에서 되돌릴 때 쓴다']
+  target_user_id  bigint [ref: > users.id, null, note: '멤버를 내보낸 기록(REMOVE)이면 내보내진 사람, 주인을 넘긴 기록(TRANSFER_OWNER)이면 새 주인. user_id는 그 일을 한 주인']
+  item_name       varchar(50) [note: '재료 삭제 후에도 보이도록 스냅샷']
+  action          varchar(20) [note: 'ADD/UPDATE/MOVE/DELETE/DEDUCT/RESTORE/JOIN/LEAVE/REMOVE/TRANSFER_OWNER']
+  detail          json
+  from_storage    varchar(20) [null, note: '재료를 옮긴 기록(MOVE)이면 옮기기 전 보관 위치(FRIDGE/FREEZER/ROOM). 다른 기록과 이 칸을 만들기 전 기록은 null']
+  from_section    varchar(20) [null, note: 'MOVE면 옮기기 전 칸(CENTER/LEFT_DOOR/RIGHT_DOOR)']
+  to_storage      varchar(20) [null, note: 'MOVE면 옮긴 뒤 보관 위치']
+  to_section      varchar(20) [null, note: 'MOVE면 옮긴 뒤 칸']
+  created_at      datetime
+  indexes { (fridge_id, created_at) }
+}
+
+Table notification_settings {   // 알림은 이메일로 보낸다
+  user_id         bigint [pk, ref: - users.id]
+  email           varchar(255) [note: '알림 받을 주소. 가입할 때 로그인 이메일로 채우고, 로그인 이메일과 따로 바꾼다']
+  enabled         boolean [default: true]
+  notify_time     time
+  notify_d3       boolean [default: true]
+  notify_dday     boolean [default: true]
+  last_checked_date date [note: '그날 보낼 차례를 잡은 날. 같은 날 중복 발송 방지']
+  last_sent_date  date [note: '예약 알림 메일을 실제로 보낸 마지막 날']
+}
+
+Table notification_logs {
+  id             bigint [pk, increment]
+  user_id        bigint [ref: > users.id]
+  sent_at        datetime
+  item_count     int
+  status         varchar(10) [note: 'SUCCESS / FAIL']
+  error_message  varchar(500)
+}
+
+Table feed_likes {
+  user_id    bigint [ref: > users.id]
+  fridge_id  bigint [ref: > fridges.id]
+  created_at datetime
+  indexes { (user_id, fridge_id) [pk] }
+}
+
+Table feed_saves {
+  user_id    bigint [ref: > users.id]
+  fridge_id  bigint [ref: > fridges.id]
+  created_at datetime
+  indexes { (user_id, fridge_id) [pk] }
+}
+
+Table feed_comments {
+  id         bigint [pk, increment]
+  fridge_id  bigint [ref: > fridges.id, not null]
+  user_id    bigint [ref: > users.id, not null, note: '코멘트를 쓴 사람']
+  content    varchar(200) [not null]
+  dish_name  varchar(50) [null, note: '음식을 추천한 코멘트일 때 추천한 음식 이름']
+  created_at datetime
+  indexes { (fridge_id, id) }
+}
