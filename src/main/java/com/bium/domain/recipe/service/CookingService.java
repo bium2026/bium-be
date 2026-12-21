@@ -138,8 +138,12 @@ public class CookingService {
 
 		List<FridgeItem> restoredItems = new ArrayList<>();
 		for (CookingLogItem logItem : cookingLogItemRepository.findAllWithFridgeItemByCookingLogId(cookingLogId)) {
-			logItem.getFridgeItem().restore(logItem.getDeductedQuantity(), logItem.isDeletedByDeduction());
-			restoredItems.add(logItem.getFridgeItem());
+			FridgeItem item = logItem.getFridgeItem();
+			if (isDeletedByMember(item, logItem)) {
+				continue;
+			}
+			item.restore(logItem.getDeductedQuantity(), logItem.isDeletedByDeduction());
+			restoredItems.add(item);
 		}
 		LocalDateTime now = LocalDateTime.now(clock);
 		cookingLog.undo(now);
@@ -147,6 +151,15 @@ public class CookingService {
 		restoredItems.forEach(item -> activityLogService.recordCooking(userId, item, cookingLog, ActivityAction.RESTORE));
 
 		return new CookingUndoResponse(cookingLogId, restoredItems.stream().map(FridgeItem::getId).toList(), now);
+	}
+
+	// 요리 뒤 다른 멤버가 지운 재료는 지운 것을 덮어쓰지 않도록 되살리지 않는다.
+	// 수량만 더하면 냉장고에 없는 재료를 되살렸다고 기록하게 되므로 되돌린 재료에서도 뺀다.
+	// 나중 요리가 남은 양을 다 써서 지운 재료는 그 요리를 되돌리면 살아나므로, 이 요리에서 뺀 양도 지금처럼 더해 둔다
+	private boolean isDeletedByMember(FridgeItem item, CookingLogItem logItem) {
+		return item.isDeleted() && !logItem.isDeletedByDeduction()
+			&& !cookingLogItemRepository.existsByFridgeItemIdAndDeletedByDeductionTrueAndCookingLogUndoneAtIsNull(
+			item.getId());
 	}
 
 	// 다른 냉장고의 재료는 있는지도 알 수 없게 없는 재료와 같은 오류를 준다

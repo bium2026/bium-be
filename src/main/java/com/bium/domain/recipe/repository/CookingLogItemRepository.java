@@ -13,4 +13,7 @@ public interface CookingLogItemRepository extends JpaRepository<CookingLogItem, 
 	@Query("select i from CookingLogItem i join fetch i.fridgeItem where i.cookingLog.id = :cookingLogId order by i.id")
 	List<CookingLogItem> findAllWithFridgeItemByCookingLogId(Long cookingLogId);
 
+	// 지워진 재료가 아직 되돌리지 않은 요리에서 다 써서 지워졌는지 본다
+	boolean existsByFridgeItemIdAndDeletedByDeductionTrueAndCookingLogUndoneAtIsNull(Long fridgeItemId);
+
 }
