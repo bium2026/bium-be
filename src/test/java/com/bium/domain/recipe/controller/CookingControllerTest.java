@@ -1,6 +1,7 @@
 package com.bium.domain.recipe.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -23,6 +24,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.bium.domain.activity.entity.ActivityAction;
 import com.bium.domain.auth.service.JwtProvider;
 import com.bium.domain.fridge.entity.Fridge;
 import com.bium.domain.fridge.entity.FridgeMember;
@@ -325,6 +327,57 @@ class CookingControllerTest {
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.error.code").value("ALREADY_UNDONE"));
 		assertThat(reload(tofu).getQuantity()).isEqualByComparingTo(BigDecimal.ONE);
+	}
+
+	@Test
+	void 요리_뒤_다른_멤버가_지운_재료는_되돌리지_않고_나머지_재료만_되돌린다() throws Exception {
+		FridgeItem pork = countedItem("돼지고기", "300", "g");
+		FridgeItem beef = countedItem("소고기", "200", "g");
+		User other = em.merge(new User("other", "password", "다른 멤버"));
+		em.persist(new FridgeMember(fridge, other, MemberRole.MEMBER));
+
+		cook(recipe.getId(), memberToken, used(pork, 0, "100") + "," + used(beef, 0, "50"))
+			.andExpect(status().isCreated());
+		Long cookingLogId = em.createQuery("select l.id from CookingLog l", Long.class).getSingleResult();
+		mockMvc.perform(delete("/api/fridge-items/{itemId}", pork.getId())
+				.header(HttpHeaders.AUTHORIZATION, "Bearer " + jwtProvider.createAccessToken(other.getId()))
+				.param("version", "1"))
+			.andExpect(status().isNoContent());
+
+		undo(cookingLogId, memberToken)
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.restoredItemIds.length()").value(1))
+			.andExpect(jsonPath("$.data.restoredItemIds[0]").value(beef.getId()));
+
+		// 지운 사람의 삭제를 덮어쓰지 않고, 지워진 재료에 수량만 더하지도 않는다
+		FridgeItem deletedPork = reload(pork);
+		assertThat(deletedPork.isDeleted()).isTrue();
+		assertThat(deletedPork.getQuantity()).isEqualByComparingTo("200");
+		assertThat(reload(beef).getQuantity()).isEqualByComparingTo("200");
+		assertThat(em.find(CookingLog.class, cookingLogId).isUndone()).isTrue();
+		assertThat(em.createQuery("select a.fridgeItem.id from ActivityLog a where a.action = :action", Long.class)
+			.setParameter("action", ActivityAction.RESTORE)
+			.getResultList()).containsExactly(beef.getId());
+	}
+
+	@Test
+	void 나중_요리가_다_써서_지운_재료는_먼저_한_요리를_먼저_되돌려도_뺀_양을_모두_돌려준다() throws Exception {
+		FridgeItem pork = countedItem("돼지고기", "300", "g");
+
+		cook(recipe.getId(), memberToken, used(pork, 0, "100")).andExpect(status().isCreated());
+		cook(recipe.getId(), memberToken, used(pork, 1)).andExpect(status().isCreated());
+		List<Long> cookingLogIds = em.createQuery("select l.id from CookingLog l order by l.id", Long.class)
+			.getResultList();
+		assertThat(reload(pork).isDeleted()).isTrue();
+
+		undo(cookingLogIds.get(0), memberToken)
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.restoredItemIds[0]").value(pork.getId()));
+		undo(cookingLogIds.get(1), memberToken).andExpect(status().isOk());
+
+		FridgeItem restored = reload(pork);
+		assertThat(restored.isDeleted()).isFalse();
+		assertThat(restored.getQuantity()).isEqualByComparingTo("300");
 	}
 
 	@Test
