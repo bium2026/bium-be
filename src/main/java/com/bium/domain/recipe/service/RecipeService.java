@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 import org.springframework.data.domain.PageRequest;
@@ -22,6 +23,7 @@ import com.bium.domain.recipe.dto.RecipeResponse;
 import com.bium.domain.recipe.entity.Recipe;
 import com.bium.domain.recipe.entity.RecipeIngredient;
 import com.bium.domain.recipe.entity.RecipeType;
+import com.bium.domain.recipe.recommendation.RecommendationCache;
 import com.bium.domain.recipe.recommendation.RecommendationIngredient;
 import com.bium.domain.recipe.recommendation.RecommendationRateLimiter;
 import com.bium.domain.recipe.recommendation.RecommendedRecipe;
@@ -42,6 +44,7 @@ public class RecipeService {
 
 	private final RecipeRecommendationService recommendationService;
 	private final RecommendationRateLimiter rateLimiter;
+	private final RecommendationCache recommendationCache;
 	private final FridgeAccessValidator fridgeAccessValidator;
 	private final FridgeRepository fridgeRepository;
 	private final FridgeItemRepository fridgeItemRepository;
@@ -64,12 +67,41 @@ public class RecipeService {
 		if (ingredients.stream().noneMatch(ingredient -> ingredient.isUsable(today))) {
 			throw new BusinessException(ErrorCode.NO_USABLE_INGREDIENT);
 		}
+		// 재료가 그대로면 Claude API를 부르지 않고 저장해 둔 추천을 바로 돌려준다. 호출 수도 쓰지 않는다
+		String cacheKey = RecommendationCache.keyOf(fridgeId, prioritizeUrgent, ingredients, today);
+		Optional<RecipeRecommendationResponse> cached = recommendationCache.find(cacheKey)
+			.flatMap(recipeIds -> transactionTemplate.execute(status -> findCached(fridgeId, recipeIds)));
+		if (cached.isPresent()) {
+			return cached.get();
+		}
+		recommendationCache.evict(cacheKey);
 		rateLimiter.check(String.valueOf(userId));
 
 		List<RecommendedRecipe> recommendedRecipes = recommendationService.recommend(ingredients, prioritizeUrgent);
 
-		return transactionTemplate.execute(status -> new RecipeRecommendationResponse(recommendedRecipes.stream()
-			.map(recipe -> save(userId, fridgeId, recipe, RecipeType.RECOMMEND))
+		RecipeRecommendationResponse response = transactionTemplate.execute(status -> new RecipeRecommendationResponse(
+			recommendedRecipes.stream()
+				.map(recipe -> save(userId, fridgeId, recipe, RecipeType.RECOMMEND))
+				.toList()));
+		recommendationCache.put(cacheKey, response.recipes().stream().map(RecipeResponse::id).toList());
+		return response;
+	}
+
+	// 기억해 둔 레시피를 다시 읽는다. 하나라도 지웠거나 다른 냉장고 것이면 쓰지 않고 새로 추천받는다
+	private Optional<RecipeRecommendationResponse> findCached(Long fridgeId, List<Long> recipeIds) {
+		Map<Long, Recipe> recipes = recipeRepository.findAllById(recipeIds).stream()
+			.collect(Collectors.toMap(Recipe::getId, recipe -> recipe));
+		boolean usable = recipeIds.stream()
+			.map(recipes::get)
+			.allMatch(recipe -> recipe != null && !recipe.isDeleted() && recipe.getFridge().getId().equals(fridgeId));
+		if (!usable) {
+			return Optional.empty();
+		}
+		Map<Long, List<RecipeIngredient>> ingredients = recipeIngredientRepository.findAllByRecipeIdInOrderByIdAsc(
+				recipeIds).stream()
+			.collect(Collectors.groupingBy(ingredient -> ingredient.getRecipe().getId()));
+		return Optional.of(new RecipeRecommendationResponse(recipeIds.stream()
+			.map(id -> RecipeResponse.of(recipes.get(id), ingredients.getOrDefault(id, List.of())))
 			.toList()));
 	}
 
